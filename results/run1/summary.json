@@ -1,0 +1,67 @@
+[
+  {
+    "bot": "lily-ppo-20261202",
+    "rating": 1218.4,
+    "games": 400,
+    "wins": 299,
+    "draws": 0,
+    "losses": 101,
+    "no_result": 0,
+    "crowns_for": 596,
+    "crowns_against": 216,
+    "score": 0.7475,
+    "name": "Lily PPO (2 Dec 2026)"
+  },
+  {
+    "bot": "royalefish-b-general-12m-424k",
+    "rating": 1151.3,
+    "games": 400,
+    "wins": 262,
+    "draws": 0,
+    "losses": 138,
+    "no_result": 0,
+    "crowns_for": 456,
+    "crowns_against": 247,
+    "score": 0.655,
+    "name": "RoyaleFish B-general-12m-424k (adapted)"
+  },
+  {
+    "bot": "lily-il-20261130",
+    "rating": 1067.1,
+    "games": 400,
+    "wins": 214,
+    "draws": 0,
+    "losses": 186,
+    "no_result": 0,
+    "crowns_for": 410,
+    "crowns_against": 380,
+    "score": 0.535,
+    "name": "Lily IL (30 Nov 2026)"
+  },
+  {
+    "bot": "firstlight-general",
+    "rating": 1067.1,
+    "games": 400,
+    "wins": 214,
+    "draws": 0,
+    "losses": 186,
+    "no_result": 0,
+    "crowns_for": 395,
+    "crowns_against": 285,
+    "score": 0.535,
+    "name": "FirstLight General (adapted)"
+  },
+  {
+    "bot": "crforge-scripted",
+    "rating": 496.2,
+    "games": 400,
+    "wins": 11,
+    "draws": 0,
+    "losses": 389,
+    "no_result": 0,
+    "crowns_for": 57,
+    "crowns_against": 786,
+    "score": 0.0275,
+    "name": "crforge ScriptedBot"
+  }
+]

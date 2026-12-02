@@ -1,0 +1,21 @@
+{
+  "model": "Bradley-Terry, maximum likelihood over all games",
+  "scale": 400.0,
+  "base": 10,
+  "draw": 0.5,
+  "mean": 1000.0,
+  "anchor": null,
+  "runs": [
+    "run1"
+  ],
+  "fitted_utc": "2026-12-02T13:58:00Z",
+  "games_with_result": 1000,
+  "games": 1000,
+  "ratings": {
+    "lily-ppo-20261202": 1218.4,
+    "royalefish-b-general-12m-424k": 1151.3,
+    "lily-il-20261130": 1067.1,
+    "firstlight-general": 1067.1,
+    "crforge-scripted": 496.2
+  }
+}

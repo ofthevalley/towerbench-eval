@@ -1,0 +1,55 @@
+{
+  "crforge-scripted": {
+    "kind": "crforge_env.ScriptedBot",
+    "settings": "defaults"
+  },
+  "firstlight-general": {
+    "kind": "FirstLight General (adapted)",
+    "model_sha256": "1e0464cfc8f78776e1f480bc9535d266d4e7f34b7e5bc277f775a8d7fe9d9a53",
+    "adapter_files_sha256": "7f7a28c2350ad9030cbf27f9ce69c7251118b9886cf2f551ed5ec886adf98aaa",
+    "decoding": "FirstLight V4 decoder (deterministic), first play of the decoded sequence"
+  },
+  "lily-il-20261130": [
+    {
+      "bf16_autocast": false,
+      "checkpoint_sha256": "fc31a2a8b96a1e83705ecee582e2a8eafe1632ffb19aa093ec8bb57689179398",
+      "decoding": "clash-ai NetPolicy defaults: sample type then tile, temperature 1, card temperature 1, tile temperature 1, top-p 1",
+      "device_class": "cpu",
+      "kind": "clash-ai PolicyNet",
+      "step": 26000
+    },
+    {
+      "bf16_autocast": false,
+      "checkpoint_sha256": "fc31a2a8b96a1e83705ecee582e2a8eafe1632ffb19aa093ec8bb57689179398",
+      "decoding": "clash-ai NetPolicy defaults: sample type then tile, temperature 1, card temperature 1, tile temperature 1, top-p 1",
+      "device_class": "cuda",
+      "kind": "clash-ai PolicyNet",
+      "step": 26000
+    }
+  ],
+  "lily-ppo-20261202": [
+    {
+      "bf16_autocast": false,
+      "checkpoint_sha256": "ed67639c0e790ab676b34e1acda6e5bd4d2b0b0021ccd7a9e0acd9e61c0ceae6",
+      "decoding": "clash-ai NetPolicy defaults: sample type then tile, temperature 1, card temperature 1, tile temperature 1, top-p 1",
+      "device_class": "cpu",
+      "kind": "clash-ai PolicyNet",
+      "step": 519
+    },
+    {
+      "bf16_autocast": false,
+      "checkpoint_sha256": "ed67639c0e790ab676b34e1acda6e5bd4d2b0b0021ccd7a9e0acd9e61c0ceae6",
+      "decoding": "clash-ai NetPolicy defaults: sample type then tile, temperature 1, card temperature 1, tile temperature 1, top-p 1",
+      "device_class": "cuda",
+      "kind": "clash-ai PolicyNet",
+      "step": 519
+    }
+  ],
+  "royalefish-b-general-12m-424k": {
+    "kind": "RoyaleFish B-general-12m-424k (adapted)",
+    "checkpoint_sha256": "83d550fdcf6aae2d08f0da4bfc93245a79120d69878e7ee55d997fa6159bb220",
+    "adapter_version": "0.1.1",
+    "adapter_file_sha256": "ced1976f884a003e941f46bb3ef05c19172fc4e46f493e9a261645f6de137e21",
+    "decoding": "RoyaleFish league_common._act sampling, decides every 10 ticks (its own rhythm)"
+  }
+}
