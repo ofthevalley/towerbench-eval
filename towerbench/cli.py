@@ -1,0 +1,371 @@
+"""Command line: ``python -m towerbench <command> ...``.
+
+    commit    draw the salt, pick a future drand round, write the run manifest (salt hash)
+    schedule  fetch the drand round, derive every game, write schedule.jsonl
+    play      play one shard of the schedule
+    merge     collect the shards into games.jsonl
+    rate      fit the ratings over one or more runs
+    reveal    publish the salt and check it against the commitment and the schedule
+    verify    re-derive a revealed run's schedule and check it against its games
+    replay    replay games without the bots and check them bit for bit
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+from . import rules as R
+from . import schedule as SC
+from . import seeds as S
+
+
+def _sha256_file(path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _read_jsonl(path) -> list[dict]:
+    return [json.loads(x) for x in Path(path).read_text(encoding="utf-8").splitlines() if x.strip()]
+
+
+def _write_json(path, obj) -> None:
+    Path(path).write_text(json.dumps(obj, indent=2) + "\n", encoding="utf-8")
+
+
+def _roster(path) -> dict:
+    roster = json.loads(Path(path).read_text(encoding="utf-8"))
+    for p in roster.get("sys_path", []):
+        if p not in sys.path:
+            sys.path.append(p)
+    for k, v in roster.get("env", {}).items():
+        os.environ.setdefault(k, str(v))
+    return roster
+
+
+def _git_head() -> str | None:
+    import subprocess
+
+    try:
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parent,
+                              capture_output=True, text=True, check=True).stdout.strip()
+    except Exception:  # noqa: BLE001 - not a checkout
+        return None
+
+
+def _now() -> str:
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _played_pairs(dirs: list[str]) -> set[tuple[str, str]]:
+    out = set()
+    for d in dirs:
+        m = json.loads((Path(d) / "manifest.json").read_text(encoding="utf-8"))
+        out |= {tuple(p) for p in m["pairs"]}
+    return out
+
+
+def cmd_commit(a):
+    run_dir = Path(a.run_dir)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    if (run_dir / "manifest.json").exists():
+        sys.exit("manifest exists: a run is committed once")
+    roster = json.loads(Path(a.roster).read_text(encoding="utf-8"))
+    bots = [b["id"] for b in roster["bots"]]
+    exclude = _played_pairs(a.after) if a.after else set()
+    pairs = SC.pairs_of(bots, exclude)
+    salt = S.new_salt()
+    salt_path = Path(a.salt_out)
+    if salt_path.exists():
+        sys.exit(f"{salt_path} exists")
+    salt_path.parent.mkdir(parents=True, exist_ok=True)
+    salt_path.write_text(salt.hex() + "\n", encoding="utf-8")
+    drand = None
+    if not a.no_drand:
+        round_, info = S.drand_future_round(a.drand_lead)
+        drand = {"url": S.DRAND_URL, "chain_hash": info["hash"], "public_key": info["public_key"],
+                 "period": info["period"], "genesis_time": info["genesis_time"], "round": round_,
+                 "round_time_utc": dt.datetime.fromtimestamp(
+                     info["genesis_time"] + (round_ - 1) * info["period"], dt.timezone.utc
+                 ).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    manifest = {
+        "run": a.run, "committed_utc": _now(),
+        "salt_sha256": S.commitment(salt),
+        "drand": drand,
+        "derivation": "towerbench/seeds.py v1 (HMAC-SHA256 keyed with the salt)",
+        "engine": {"repo": R.ENGINE_REPO, "tag": R.ENGINE_TAG, "commit": R.ENGINE_COMMIT,
+                   "game_data": R.GAME_DATA, "env": "crforge-env 0.1.0"},
+        "rules": {"decision_ticks": R.DECISION_TICKS, "card_level": R.CARD_LEVEL,
+                  "tower_level": R.TOWER_LEVEL, "command_delay_ticks": R.COMMAND_DELAY_TICKS,
+                  "mask_version": R.MASK_VERSION, "length": "180 s, then up to 120 s overtime (engine default)",
+                  "matchups_per_pair": a.matchups,
+                  "deck_draw": "each bot uniformly from the pool, per matchup",
+                  "deck_swap": "game 1 keeps the decks on their seats and swaps the bots"},
+        "pool": {"file": "pool/decks.json", "sha256": _sha256_file(a.pool),
+                 "size": len(SC.load_pool(a.pool))},
+        "bots": [{k: b[k] for k in ("id", "name", "public") if k in b} for b in roster["bots"]],
+        "pairs": [list(p) for p in pairs],
+        "after_runs": [Path(d).name for d in (a.after or [])],
+        "code_commit": _git_head(),
+    }
+    _write_json(run_dir / "manifest.json", manifest)
+    print(json.dumps({"salt_sha256": manifest["salt_sha256"], "drand": drand, "pairs": len(pairs)}, indent=2))
+
+
+def cmd_schedule(a):
+    run_dir = Path(a.run_dir)
+    m = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    salt = bytes.fromhex(Path(a.salt).read_text(encoding="utf-8").strip())
+    if S.commitment(salt) != m["salt_sha256"]:
+        sys.exit("salt does not match the commitment")
+    if m["drand"]:
+        beacon = S.drand_fetch(m["drand"]["round"], wait=True)
+        _write_json(run_dir / "drand.json", beacon)
+        drand = beacon["randomness"]
+    else:
+        drand = "none"
+    pool = SC.load_pool(a.pool)
+    bots = sorted({b for p in m["pairs"] for b in p})
+    games = SC.build(m["run"], salt, drand, bots, len(pool), m["rules"]["matchups_per_pair"])
+    games = [g for g in games if list(g.pair) in m["pairs"]]
+    with open(run_dir / "schedule.jsonl", "w", encoding="utf-8") as f:
+        for g in games:
+            f.write(json.dumps(g.to_json(), separators=(",", ":")) + "\n")
+    print(f"{len(games)} games written; drand randomness {drand[:16]}...")
+
+
+def cmd_play(a):
+    roster = _roster(a.roster)
+    run_dir = Path(a.run_dir)
+    games = [SC.GameSpec.from_json(d) for d in _read_jsonl(run_dir / "schedule.jsonl")]
+    if a.pairs:
+        keep = set(a.pairs)
+        games = [g for g in games if "~".join(g.pair) in keep]
+    if a.limit_per_pair:
+        seen: dict = {}
+        out = []
+        for g in games:
+            k = "~".join(g.pair)
+            if seen.get(k, 0) < 2 * a.limit_per_pair:
+                out.append(g)
+                seen[k] = seen.get(k, 0) + 1
+        games = out
+    cost = {b["id"]: float(b.get("cost", 1.0)) for b in roster["bots"]}
+    part = SC.shard(games, a.shards, cost)[a.shard]
+    pool = SC.load_pool(a.pool)
+    from .runner import play
+
+    res = play(part, roster, pool, a.install, a.tables, run_dir / "games" / f"{a.tag}-shard-{a.shard:03d}.jsonl",
+               envs=a.envs, jvm_args=a.jvm_arg or [])
+    if res.get("bots"):
+        _write_json(run_dir / "games" / f"{a.tag}-shard-{a.shard:03d}.bots.json", res["bots"])
+    print(json.dumps({k: v for k, v in res.items() if k != "bots"}))
+
+
+def cmd_merge(a):
+    run_dir = Path(a.run_dir)
+    sched = [d["game"] for d in _read_jsonl(run_dir / "schedule.jsonl")]
+    found = {}
+    for p in sorted((run_dir / "games").glob("*.jsonl")):
+        for line in p.read_text(encoding="utf-8").splitlines():
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            found.setdefault(r["game"], r)
+    order = {g: i for i, g in enumerate(sched)}
+    recs = sorted(found.values(), key=lambda r: order.get(r["game"], 1 << 30))
+    with open(run_dir / "games.jsonl", "w", encoding="utf-8") as f:
+        for r in recs:
+            f.write(json.dumps(r, separators=(",", ":")) + "\n")
+    bots: dict = {}
+    for p in sorted((run_dir / "games").glob("*.bots.json")):
+        for k, v in json.loads(p.read_text(encoding="utf-8")).items():
+            bots.setdefault(k, []).append(v)
+    if bots:
+        # one entry per bot; a bot described differently by two workers (e.g. GPU and CPU) keeps both
+        _write_json(run_dir / "bots.json",
+                    {k: (v[0] if all(x == v[0] for x in v) else
+                         [json.loads(y) for y in sorted({json.dumps(x, sort_keys=True) for x in v})])
+                     for k, v in sorted(bots.items())})
+    missing = [g for g in sched if g not in found]
+    print(f"{len(recs)} games merged, {len(missing)} of {len(sched)} scheduled missing")
+
+
+def cmd_rate(a):
+    from . import rating as RT
+
+    records = []
+    names = {}
+    for d in a.runs:
+        records += _read_jsonl(Path(d) / "games.jsonl")
+        m = json.loads((Path(d) / "manifest.json").read_text(encoding="utf-8"))
+        names.update({b["id"]: b.get("name", b["id"]) for b in m["bots"]})
+    ratings = RT.fit(RT.outcomes(records))
+    rows = RT.summary(records, ratings)
+    for r in rows:
+        r["name"] = names.get(r["bot"], r["bot"])
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    _write_json(out / "ratings.json", {
+        "model": "Bradley-Terry, maximum likelihood over all games",
+        "scale": R.ELO_SCALE, "base": 10, "draw": 0.5, "mean": R.ELO_MEAN, "anchor": None,
+        "runs": [Path(d).name for d in a.runs], "fitted_utc": _now(),
+        "games_with_result": len(RT.outcomes(records)), "games": len(records),
+        "ratings": {r["bot"]: r["rating"] for r in rows}})
+    _write_json(out / "summary.json", rows)
+    lines = ["| bot | rating | games | wins | draws | losses | no result | score |",
+             "|---|---:|---:|---:|---:|---:|---:|---:|"]
+    for r in rows:
+        lines.append(f"| {r['name']} | {r['rating']:.0f} | {r['games']} | {r['wins']} | {r['draws']} | "
+                     f"{r['losses']} | {r['no_result']} | {r['score']:.3f} |")
+    (out / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("\n".join(lines))
+    if a.bootstrap:
+        ci = RT.bootstrap(records, a.bootstrap)
+        h2h = RT.head_to_head(records)
+        _write_json(Path(a.notes_out or out / "notes_ci.json"), {"bootstrap_95": ci, "head_to_head": h2h})
+        print(json.dumps(ci, indent=1))
+
+
+def _check_schedule(run_dir: Path, salt: bytes, pool_path) -> tuple[bool, str]:
+    m = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    if S.commitment(salt) != m["salt_sha256"]:
+        return False, "salt does not match the commitment"
+    drand = "none"
+    if m["drand"]:
+        beacon = json.loads((run_dir / "drand.json").read_text(encoding="utf-8"))
+        if beacon["round"] != m["drand"]["round"]:
+            return False, "drand round differs from the committed one"
+        if hashlib.sha256(bytes.fromhex(beacon["signature"])).hexdigest() != beacon["randomness"]:
+            return False, "drand randomness is not sha256(signature)"
+        drand = beacon["randomness"]
+    pool = SC.load_pool(pool_path)
+    if _sha256_file(pool_path) != m["pool"]["sha256"]:
+        return False, "pool file differs from the committed one"
+    bots = sorted({b for p in m["pairs"] for b in p})
+    want = {g.game: g.to_json() for g in SC.build(m["run"], salt, drand, bots, len(pool),
+                                                  m["rules"]["matchups_per_pair"])
+            if list(g.pair) in m["pairs"]}
+    sched = {d["game"]: d for d in _read_jsonl(run_dir / "schedule.jsonl")}
+    if sched != want:
+        return False, "schedule.jsonl differs from the derivation"
+    games_path = run_dir / "games.jsonl"
+    if games_path.exists():
+        for r in _read_jsonl(games_path):
+            w = want.get(r["game"])
+            if w is None or [w["seed"], w["seats"], w["decks"]] != [r["seed"], r["seats"], r["decks"]]:
+                return False, f"game {r['game']} does not match its derivation"
+    return True, f"{len(want)} scheduled games re-derived and matched"
+
+
+def cmd_reveal(a):
+    run_dir = Path(a.run_dir)
+    salt = bytes.fromhex(Path(a.salt).read_text(encoding="utf-8").strip())
+    ok, msg = _check_schedule(run_dir, salt, a.pool)
+    if not ok:
+        sys.exit(msg)
+    (run_dir / "salt.txt").write_text(salt.hex() + "\n", encoding="utf-8")
+    print("revealed;", msg)
+
+
+def cmd_verify(a):
+    run_dir = Path(a.run_dir)
+    salt = bytes.fromhex((run_dir / "salt.txt").read_text(encoding="utf-8").strip())
+    ok, msg = _check_schedule(run_dir, salt, a.pool)
+    print(("OK: " if ok else "FAIL: ") + msg)
+    sys.exit(0 if ok else 1)
+
+
+def cmd_replay(a):
+    import random
+
+    from .replay import check
+
+    recs = _read_jsonl(Path(a.run_dir) / "games.jsonl")
+    if a.games and a.games < len(recs):
+        recs = random.Random(a.sample_seed).sample(recs, a.games)
+    res = check(recs, SC.load_pool(a.pool), a.install, a.tables, a.jvm_arg or [])
+    bad = [r for r in res if not r["ok"]]
+    print(json.dumps({"checked": len(res), "mismatched": len(bad), "examples": bad[:5]}, indent=1))
+    sys.exit(1 if bad else 0)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="towerbench")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    here = Path(__file__).resolve().parent.parent
+    pool_default = str(here / "pool" / "decks.json")
+
+    c = sub.add_parser("commit")
+    c.add_argument("--run", required=True)
+    c.add_argument("--run-dir", required=True)
+    c.add_argument("--roster", required=True)
+    c.add_argument("--pool", default=pool_default)
+    c.add_argument("--salt-out", required=True, help="where the secret salt is kept until the reveal")
+    c.add_argument("--matchups", type=int, default=SC.MATCHUPS_PER_PAIR)
+    c.add_argument("--after", nargs="*", help="earlier run dirs: their pairs are not played again")
+    c.add_argument("--drand-lead", type=int, default=120)
+    c.add_argument("--no-drand", action="store_true")
+    c.set_defaults(fn=cmd_commit)
+
+    c = sub.add_parser("schedule")
+    c.add_argument("--run-dir", required=True)
+    c.add_argument("--salt", required=True)
+    c.add_argument("--pool", default=pool_default)
+    c.set_defaults(fn=cmd_schedule)
+
+    c = sub.add_parser("play")
+    c.add_argument("--run-dir", required=True)
+    c.add_argument("--roster", required=True)
+    c.add_argument("--pool", default=pool_default)
+    c.add_argument("--install", required=True)
+    c.add_argument("--tables", required=True)
+    c.add_argument("--shard", type=int, default=0)
+    c.add_argument("--shards", type=int, default=1)
+    c.add_argument("--envs", type=int, default=16)
+    c.add_argument("--tag", default="w", help="output file prefix, so worker groups do not collide")
+    c.add_argument("--pairs", nargs="*", help="only these pairs (a~b)")
+    c.add_argument("--limit-per-pair", type=int, default=0, help="smoke tests: first N matchups of each pair")
+    c.add_argument("--jvm-arg", action="append")
+    c.set_defaults(fn=cmd_play)
+
+    c = sub.add_parser("merge")
+    c.add_argument("--run-dir", required=True)
+    c.set_defaults(fn=cmd_merge)
+
+    c = sub.add_parser("rate")
+    c.add_argument("--runs", nargs="+", required=True)
+    c.add_argument("--out", required=True)
+    c.add_argument("--bootstrap", type=int, default=0)
+    c.add_argument("--notes-out")
+    c.set_defaults(fn=cmd_rate)
+
+    for name, fn in (("reveal", cmd_reveal), ("verify", cmd_verify)):
+        c = sub.add_parser(name)
+        c.add_argument("--run-dir", required=True)
+        if name == "reveal":
+            c.add_argument("--salt", required=True)
+        c.add_argument("--pool", default=pool_default)
+        c.set_defaults(fn=fn)
+
+    c = sub.add_parser("replay")
+    c.add_argument("--run-dir", required=True)
+    c.add_argument("--pool", default=pool_default)
+    c.add_argument("--install", required=True)
+    c.add_argument("--tables", required=True)
+    c.add_argument("--games", type=int, default=0)
+    c.add_argument("--sample-seed", type=int, default=0)
+    c.add_argument("--jvm-arg", action="append")
+    c.set_defaults(fn=cmd_replay)
+
+    a = p.parse_args(argv)
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
