@@ -1,6 +1,10 @@
 # TowerBench evaluation code
 
-The code that plays and rates the TowerBench open model leaderboard: Clash Royale bots playing each other in the [crforge](https://github.com/voonhous/crforge) simulator.
+The code that plays and rates [TowerBench](https://ofthevalley.cc/towerbench/), an Elo leaderboard for open bots in the Clash Royale simulator [crforge](https://github.com/voonhous/crforge).
+
+TowerBench plays public checkpoints from different projects against each other in one frozen engine, so their results can be compared on one scale. Every game runs in the simulator; nothing touches the real game or any account. Seeds are fixed by commit-reveal before each run, and every game replays bit for bit from its recorded actions. Leaderboard: https://ofthevalley.cc/towerbench/ (中文：https://ofthevalley.cc/towerbench/zh/)
+
+TowerBench 是皇室战争模拟器 crforge 中开源 AI 的 Elo 评分排行榜；本仓库是它的对局与评分代码。
 
 It holds the match runner, the seed and schedule derivation, the rating fit, the bot interface, the deck pool, and the results of each run. It does not hold game tables, game files or model weights.
 
@@ -14,7 +18,7 @@ It holds the match runner, the seed and schedule derivation, the rating fit, the
 | Decks | `pool/decks.json`, 200 decks; each deck includes its tower troop |
 | Schedule | full round robin; 50 matchups per pair; in each matchup each bot draws a deck uniformly from the pool; a matchup is two games on one seed, the second with the bots swapping seats (the decks stay on their seats) |
 | Seeds | commit-reveal: the SHA-256 of a secret salt and a future drand round are recorded before the run; seeds and deck draws come from the salt, the round's randomness and the matchup id (`towerbench/seeds.py`); the salt is published after the run |
-| Rating | Bradley-Terry maximum likelihood over all games, scale 400, base 10, a draw is half a win, mean rating 1000, no anchor |
+| Rating | Bradley-Terry maximum likelihood over all games, scale 400, base 10, a draw is half a win; anchored so Lily's IL (`lily-il-20261130`, `rules.ANCHOR_BOT`) sits at 1000 (mean 1000 only when no anchor is given); bootstrap confidence intervals |
 
 The rules are constants in `towerbench/rules.py` and `towerbench/schedule.py`.
 
@@ -75,6 +79,10 @@ Timing: each `act` call is timed on the wall clock and every row in it is charge
 ## Game records
 
 Game records are not published in this repository; they are available on request. Each run's `games.jsonl` has one line per game: run, game and matchup ids, seed, bots and decks by seat, tower troops, result (`seat0`, `seat1`, `draw` or `none`), crowns, end tick, faults, illegal actions and bot errors by seat, the decision deadline in force (`deadline_ms`), and by seat the number of decisions, the number forfeited as late (`late`) and the mean, 95th percentile and maximum decision time in ms (`latency_ms`) over the timed decisions, the untimed first decision's time (`warmup_ms`), the hardware (`hardware`), the engine pins, every non-wait action with its tick, and the observation hashes.
+
+## Submitting a bot
+
+Release the weights publicly on GitHub or Hugging Face (a generalist that can play any deck), then post it in `#submissions` on the [TowerBench Discord](https://discord.gg/BrkqUmnV3x). Bots built for another engine are added through an adapter that only translates observations and actions.
 
 ## Licence
 
