@@ -78,6 +78,20 @@ def cmd_commit(a):
     bots = [b["id"] for b in roster["bots"]]
     exclude = _played_pairs(a.after) if a.after else set()
     pairs = SC.pairs_of(bots, exclude)
+    if a.pairs:
+        want = {tuple(sorted(x.split("~"))) for x in a.pairs}
+        unknown = want - set(SC.pairs_of(bots))
+        if unknown:
+            sys.exit(f"pairs not in the roster: {sorted(unknown)}")
+        pairs = [p for p in pairs if p in want]
+    replaces = None
+    if a.replaces:
+        if not a.replaces_bots:
+            sys.exit("--replaces needs --replaces-bots")
+        replaces = {"runs": [json.loads((Path(d) / "manifest.json").read_text(encoding="utf-8"))["run"]
+                             for d in a.replaces],
+                    "bots": sorted(a.replaces_bots),
+                    "reason": a.replaces_reason}
     salt = S.new_salt()
     salt_path = Path(a.salt_out)
     if salt_path.exists():
@@ -113,6 +127,7 @@ def cmd_commit(a):
         "bots": [{k: b[k] for k in ("id", "name", "public") if k in b} for b in roster["bots"]],
         "pairs": [list(p) for p in pairs],
         "after_runs": [Path(d).name for d in (a.after or [])],
+        "replaces": replaces,
         "code_commit": _git_head(),
     }
     _write_json(run_dir / "manifest.json", manifest)
@@ -227,10 +242,23 @@ def cmd_rate(a):
 
     records = []
     names = {}
+    drop: dict[str, set] = {}
     for d in a.runs:
-        records += _read_jsonl(Path(d) / "games.jsonl")
         m = json.loads((Path(d) / "manifest.json").read_text(encoding="utf-8"))
         names.update({b["id"]: b.get("name", b["id"]) for b in m["bots"]})
+        rep = m.get("replaces")
+        if rep:
+            for run in rep["runs"]:
+                drop.setdefault(run, set()).update(rep["bots"])
+    replaced = 0
+    for d in a.runs:
+        recs = _read_jsonl(Path(d) / "games.jsonl")
+        gone = drop.get(recs[0]["run"] if recs else None, set())
+        keep = [r for r in recs if not (set(r["seats"]) & gone)]
+        replaced += len(recs) - len(keep)
+        records += keep
+    if replaced:
+        print(f"{replaced} games left out: replaced by a later run ({json.dumps({k: sorted(v) for k, v in drop.items()})})")
     anchor = None if a.anchor == "none" else a.anchor
     ratings = RT.fit(RT.outcomes(records), anchor=anchor, anchor_rating=a.anchor_rating)
     rows = RT.summary(records, ratings)
@@ -242,7 +270,7 @@ def cmd_rate(a):
         "model": "Bradley-Terry, maximum likelihood over all games",
         "scale": R.ELO_SCALE, "base": 10, "draw": 0.5, "mean": None if anchor else R.ELO_MEAN,
         "anchor": {"bot": anchor, "rating": a.anchor_rating} if anchor else None,
-        "runs": [Path(d).name for d in a.runs], "fitted_utc": _now(),
+        "runs": [Path(d).name for d in a.runs], "fitted_utc": _now(), "replaced_games_left_out": replaced,
         "games_with_result": len(RT.outcomes(records)), "games": len(records),
         "ratings": {r["bot"]: r["rating"] for r in rows}})
     _write_json(out / "summary.json", rows)
@@ -349,6 +377,11 @@ def main(argv=None):
     c.add_argument("--no-drand", action="store_true")
     c.add_argument("--no-deadline", action="store_true",
                    help="tests only: commit a run with no per-decision deadline (recorded in the manifest)")
+    c.add_argument("--pairs", nargs="*", help="only these pairs (a~b) of the roster's bots")
+    c.add_argument("--replaces", nargs="*",
+                   help="earlier run dirs whose games of --replaces-bots this run replays (rate drops them)")
+    c.add_argument("--replaces-bots", nargs="*")
+    c.add_argument("--replaces-reason", default="played again with the decision deadline enforced")
     c.set_defaults(fn=cmd_commit)
 
     c = sub.add_parser("schedule")

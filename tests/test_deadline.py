@@ -222,3 +222,28 @@ def test_first_decision_is_warmup(toy, tmp_path):
     assert [t for t, _ in r["actions"][c]][0] == 0
     assert "hardware" in r and "cpu" in r["hardware"]
     assert all(x["ok"] for x in RP.check([r], POOL, "", ""))
+
+
+def test_rate_leaves_out_replaced_games(tmp_path):
+    from towerbench import cli
+
+    def run(name, recs, replaces=None):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "manifest.json").write_text(json.dumps(
+            {"run": name, "bots": [{"id": b} for b in "abc"], "replaces": replaces}))
+        (d / "games.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
+        return str(d)
+
+    def rec(run, s0, s1, res):
+        return {"run": run, "seats": [s0, s1], "result": res, "score_seat0": {"seat0": 1.0, "seat1": 0.0}[res],
+                "crowns": [1, 0] if res == "seat0" else [0, 1]}
+
+    old = run("r1", [rec("r1", "a", "b", "seat0"), rec("r1", "b", "a", "seat1"), rec("r1", "a", "c", "seat1"),
+                     rec("r1", "c", "a", "seat0"), rec("r1", "b", "c", "seat0"), rec("r1", "c", "b", "seat0")])
+    new = run("r2", [rec("r2", "a", "b", "seat1"), rec("r2", "b", "a", "seat0"), rec("r2", "a", "c", "seat0"),
+                     rec("r2", "c", "a", "seat1")], replaces={"runs": ["r1"], "bots": ["a"]})
+    out = tmp_path / "out"
+    cli.main(["rate", "--runs", old, new, "--out", str(out), "--anchor", "none"])
+    r = json.loads((out / "ratings.json").read_text())
+    assert r["replaced_games_left_out"] == 4 and r["games"] == 6
