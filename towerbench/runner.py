@@ -1,13 +1,32 @@
 """Plays a list of games on one crforge vector and writes one JSON line per game.
 
 Games are played in waves of up to ``envs`` battles. Every decision, each bot is called once with
-all the battles and seats it plays in the process; the actions are written, the vector steps, and
-finished games are written out. A shard's output file is appended to as games finish, so a worker
-that is stopped can be restarted and skips the games already written.
+all the battles and seats it plays in the process (or in calls of at most its ``max_batch`` rows);
+the actions are written, the vector steps, and finished games are written out. A shard's output
+file is appended to as games finish, so a worker that is stopped can be restarted and skips the
+games already written.
 
 Each game record holds what is needed to replay it bit for bit without the bots (``replay.py``):
 the pins, seed, decks, tower troops, every non-wait action with its decision tick, and a hash of
 both seats' observations every 100 ticks and at the end.
+
+Real time. Each call to a bot's ``act`` is timed on the wall clock, from the call (the bot is handed
+its observations) to the return of its actions, so the adapter's own translation counts. Every row
+of a call is charged the call's whole time: a game's action is ready only when the call returns, so
+a batch of N decisions answered in one call of T ms is N decisions of T ms each, whether the bot
+works on them in parallel (one GPU batch) or one after the other. When a call takes longer than the
+deadline (``rules.DECISION_DEADLINE_MS``), every row of it is forfeited: the wait is applied, and
+recorded as any wait is (not in ``actions``), and the late answer is dropped. A replay therefore
+applies exactly what was applied in the game.
+
+Warm-up. A seat's first decision of each game is not timed (model loading, compilation and other
+one-off set-up land there): it is never forfeited and its time is recorded apart (``warmup_ms``);
+``decisions`` and ``late`` count the timed decisions only.
+
+A bot whose games should be timed one by one sets ``max_batch`` (the roster entry's ``max_batch``,
+else the bot's own attribute): its rows are then given in calls of at most that many, each timed
+apart. ``PerSeatBot`` has ``max_batch = 1``, since its players answer one at a time anyway. The
+game clock does not run between calls (lockstep), so a row is never charged for an earlier call.
 """
 
 from __future__ import annotations
@@ -85,8 +104,57 @@ def done_games(path: Path) -> set[str]:
     return out
 
 
+def latency_stats(ms: list[float]) -> dict:
+    """Mean, 95th percentile and maximum of one seat's decision times, in ms."""
+    if not ms:
+        return {"mean": None, "p95": None, "max": None}
+    a = np.asarray(ms, float)
+    return {"mean": round(float(a.mean()), 2), "p95": round(float(np.percentile(a, 95)), 2),
+            "max": round(float(a.max()), 2)}
+
+
+def hardware() -> dict:
+    """The evaluation hardware this process sees: CPU model, the cores it may run on, and the GPU
+    (``nvidia-smi`` over ``CUDA_VISIBLE_DEVICES``), or None when there is none."""
+    import os
+    import platform
+    import subprocess
+
+    cpu = platform.processor() or None
+    try:
+        for line in open("/proc/cpuinfo", encoding="utf-8"):
+            if line.startswith("model name"):
+                cpu = line.split(":", 1)[1].strip()
+                break
+    except OSError:
+        pass
+    try:
+        cores = sorted(os.sched_getaffinity(0))
+    except AttributeError:
+        cores = None
+    gpu = None
+    if os.environ.get("CUDA_VISIBLE_DEVICES", "x") not in ("", "-1"):
+        try:
+            q = subprocess.run(["nvidia-smi", "--query-gpu=name,compute_cap", "--format=csv,noheader"],
+                               capture_output=True, text=True, timeout=20)
+            names = [x.strip() for x in q.stdout.splitlines() if x.strip()]
+            vis = os.environ.get("CUDA_VISIBLE_DEVICES")
+            if vis and names and q.returncode == 0:
+                # nvidia-smi lists every GPU of the node; keep the visible one(s) when given by index
+                idx = [int(x) for x in vis.split(",") if x.strip().isdigit()]
+                if idx and all(i < len(names) for i in idx):
+                    names = [names[i] for i in idx]
+            gpu = "; ".join(names) if q.returncode == 0 and names else None
+        except (OSError, subprocess.SubprocessError):
+            gpu = None
+    return {"cpu": cpu, "cores": cores, "gpu": gpu, "host": platform.node()}
+
+
 def play(games: list[GameSpec], roster: dict, pool: list[dict], install: str, tables: str,
-         out_path: str | Path, envs: int = 16, jvm_args=(), log=sys.stderr) -> dict:
+         out_path: str | Path, envs: int = 16, jvm_args=(), log=sys.stderr,
+         deadline_ms: float | None = R.DECISION_DEADLINE_MS) -> dict:
+    """Plays ``games``. ``deadline_ms`` is the per-decision limit; with ``None`` decisions are
+    timed but none is forfeited (for tests and checks only)."""
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     skip = done_games(out_path)
@@ -110,6 +178,14 @@ def play(games: list[GameSpec], roster: dict, pool: list[dict], install: str, ta
         bots[b] = make(entries[b]["factory"], entries[b].get("args"))
         bots[b].bind(v, registry)
         log.write(f"[runner] bot {b} ready in {time.time() - t0:.1f} s\n")
+    batch = {}
+    for b in needed:
+        mb = entries[b].get("max_batch", getattr(bots[b], "max_batch", None))
+        batch[b] = int(mb) if mb else None
+    hw = hardware()
+    log.write(f"[runner] hardware: {json.dumps(hw)}\n")
+    limit = "not enforced" if deadline_ms is None else f"{deadline_ms:g} ms"
+    log.write(f"[runner] decision deadline: {limit}\n")
     s = v.schema
     info = s.info
     pin = pins(v)
@@ -134,7 +210,8 @@ def play(games: list[GameSpec], roster: dict, pool: list[dict], install: str, ta
                     bots[g.seats[seat]].begin(i, seat, Game(g.game, g.seed, seat, decks, slots, towers,
                                                             seat_rng(g.seed, seat, g.seats[seat])))
                 recs.append({"actions": [[], []], "hashes": [], "illegal": [0, 0],
-                             "bot_errors": [0, 0], "error_msgs": [], "t0": time.time()})
+                             "bot_errors": [0, 0], "error_msgs": [], "t0": time.time(),
+                             "late": [0, 0], "ms": [[], []], "warmup_ms": [None, None]})
             active = np.zeros(n, bool)
             active[:real] = True
             seat_bots = np.array([[g.seats[0], g.seats[1]] for g in padded])
@@ -155,21 +232,38 @@ def play(games: list[GameSpec], roster: dict, pool: list[dict], install: str, ta
                     e = np.concatenate(rows_e)
                     if not len(e):
                         continue
-                    st = np.concatenate(rows_s)
-                    try:
-                        a = np.asarray(bot.act(e, st), np.int32)
-                        for (ee, ss, msg) in getattr(bot, "row_errors", []) or []:
-                            recs[ee]["bot_errors"][ss] += 1
-                            if len(recs[ee]["error_msgs"]) < 3:
-                                recs[ee]["error_msgs"].append([int(ticks[ee]), ss, msg])
-                    except Exception as error:  # noqa: BLE001 - the whole call waits, recorded
-                        a = np.zeros(len(e), np.int32)
-                        msg = f"{type(error).__name__}: {error}"[:300]
-                        for ee, ss in zip(e.tolist(), st.tolist()):
-                            recs[ee]["bot_errors"][ss] += 1
-                            if len(recs[ee]["error_msgs"]) < 3:
-                                recs[ee]["error_msgs"].append([int(ticks[ee]), ss, msg])
-                    acts[e, st] = a
+                    e_all, st_all = e, np.concatenate(rows_s)
+                    size = batch[b] or len(e_all)
+                    for c in range(0, len(e_all), size):
+                        e, st = e_all[c:c + size], st_all[c:c + size]
+                        t_call = time.perf_counter()
+                        try:
+                            a = np.asarray(bot.act(e, st), np.int32)
+                            ms = (time.perf_counter() - t_call) * 1000.0
+                            for (ee, ss, msg) in getattr(bot, "row_errors", []) or []:
+                                recs[ee]["bot_errors"][ss] += 1
+                                if len(recs[ee]["error_msgs"]) < 3:
+                                    recs[ee]["error_msgs"].append([int(ticks[ee]), ss, msg])
+                        except Exception as error:  # noqa: BLE001 - the whole call waits, recorded
+                            ms = (time.perf_counter() - t_call) * 1000.0
+                            a = np.zeros(len(e), np.int32)
+                            msg = f"{type(error).__name__}: {error}"[:300]
+                            for ee, ss in zip(e.tolist(), st.tolist()):
+                                recs[ee]["bot_errors"][ss] += 1
+                                if len(recs[ee]["error_msgs"]) < 3:
+                                    recs[ee]["error_msgs"].append([int(ticks[ee]), ss, msg])
+                        late = deadline_ms is not None and ms > deadline_ms
+                        for k, (ee, ss) in enumerate(zip(e.tolist(), st.tolist())):
+                            if recs[ee]["warmup_ms"][ss] is None:
+                                # the seat's first decision of the game (warm-up, model load) is
+                                # not timed: never forfeited, its time recorded apart
+                                recs[ee]["warmup_ms"][ss] = round(ms, 2)
+                                continue
+                            recs[ee]["ms"][ss].append(ms)
+                            if late:  # forfeited: the wait is applied, the late answer dropped
+                                recs[ee]["late"][ss] += 1
+                                a[k] = s.wait
+                        acts[e, st] = a
                 for i in live:
                     for seat in (0, 1):
                         if acts[i, seat] != s.wait:
@@ -206,6 +300,10 @@ def play(games: list[GameSpec], roster: dict, pool: list[dict], install: str, ta
                                                              "tick": fault.tick},
                         "illegal": r["illegal"], "bot_errors": r["bot_errors"], "error_msgs": r["error_msgs"],
                         "bot_stats": [bots[g.seats[seat]].game_stats(i, seat) for seat in (0, 1)],
+                        "deadline_ms": deadline_ms,
+                        "decisions": [len(r["ms"][0]), len(r["ms"][1])], "late": r["late"],
+                        "latency_ms": [latency_stats(r["ms"][0]), latency_stats(r["ms"][1])],
+                        "warmup_ms": r["warmup_ms"], "hardware": hw,
                         "wall_s": round(time.time() - r["t0"], 1),
                         "pins": pin, "actions": r["actions"], "state_hashes": r["hashes"],
                     }
@@ -219,5 +317,5 @@ def play(games: list[GameSpec], roster: dict, pool: list[dict], install: str, ta
                       f"{el / max(played, 1):.1f} s/game\n")
             log.flush()
     v.close()
-    return {"played": played, "seconds": time.time() - t_start,
+    return {"played": played, "seconds": time.time() - t_start, "hardware": hw,
             "bots": {b: bots[b].describe() for b in bots}}

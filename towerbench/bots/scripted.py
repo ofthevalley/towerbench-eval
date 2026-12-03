@@ -8,6 +8,8 @@ from . import Bot
 
 
 class Scripted(Bot):
+    max_batch = 1  # answers row by row, so each game is timed on its own
+
     def __init__(self):
         from crforge_env import ScriptedBot
 

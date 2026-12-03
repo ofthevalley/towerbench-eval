@@ -7,6 +7,12 @@ GAME_DATA = "16.635.8"
 
 DECISION_TICKS = 5
 """a decision every 5 ticks (250 ms)"""
+DECISION_DEADLINE_MS = 250.0
+"""real time: each decision is due within 250 ms of wall time (one decision interval), measured per
+bot, game and decision from the call that hands the bot its observation to the action it returns;
+a late decision is forfeited (the wait is applied, the late answer is dropped)"""
+MAX_LATE_SHARE = 0.05
+"""a bot that misses more than 5% of its deadlines over a run is not listed"""
 CARD_LEVEL = 11
 TOWER_LEVEL = 11
 MASK_VERSION = 2
@@ -19,5 +25,9 @@ MAX_DECISIONS = 1300
 
 ELO_SCALE = 400.0
 ELO_MEAN = 1000.0
+"""used only when no anchor is given"""
+ANCHOR_BOT = "lily-il-20261130"
+ANCHOR_RATING = 1000.0
+"""the reference bot whose rating is fixed; every other rating is measured from it"""
 
 FORM_SLOTS = {"normal": 0, "evo": "slot_evolution", "hero": "slot_hero"}

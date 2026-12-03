@@ -17,6 +17,14 @@ An exception in ``act`` makes every row of that call wait for that decision (cou
 error in the game record). A bot never sees the other seat's observation, and the runner never
 looks ahead or gives a bot extra time: one call, one action, every decision.
 
+Real time: each call must return within ``rules.DECISION_DEADLINE_MS`` (250 ms) of wall time. Every
+row of a call is charged the whole call, and a late call is forfeited: all its rows wait and its
+answer is dropped. The bot is not told; it sees the wait in its next observation. A bot that batches
+games (one GPU forward for all rows) must fit the whole batch in the limit; one that works row by
+row sets ``max_batch = 1`` (``PerSeatBot`` does) so that each game's decision is timed on its own.
+A roster entry's ``max_batch`` overrides the bot's.
+A seat's first decision of each game is not timed (warm-up): load models lazily there if needed.
+
 ``describe()`` returns what goes into the run manifest (name, version, checkpoint hash, decoding).
 """
 
@@ -46,6 +54,8 @@ class Game:
 
 class Bot:
     needs_fields: bool = False
+    max_batch: int | None = None
+    """at most this many rows per ``act`` call, each call timed apart; None: all rows in one call"""
 
     def bind(self, vector, registry=None) -> None:
         self.vector = vector
@@ -68,7 +78,10 @@ class Bot:
 
 
 class PerSeatBot(Bot):
-    """A bot made of one independent player per battle and seat (most adapters)."""
+    """A bot made of one independent player per battle and seat (most adapters). Its rows are
+    given one per call, so each game's decision is timed on its own."""
+
+    max_batch = 1
 
     def __init__(self):
         self.players: dict[tuple[int, int], Any] = {}
