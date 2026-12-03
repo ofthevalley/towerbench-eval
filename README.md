@@ -10,6 +10,7 @@ It holds the match runner, the seed and schedule derivation, the rating fit, the
 |---|---|
 | Engine | crforge `v16.635.13-range-16.635.10-16.635.13` (commit `1f4243c`), game data 16.635.8, `crforge-env` 0.1.0 |
 | Battle | 1v1 ladder battle, card and tower level 11, decision every 5 ticks, 20-tick command delay, 180 s plus up to 120 s overtime |
+| Real time | each decision is due within 250 ms of wall time (one decision interval), per bot, game and decision, from handing the bot its observation to its action, adapter included; a late decision is forfeited (the wait is applied, the late answer dropped); a bot late on more than 5% of its decisions over a run is not listed; a seat's first decision of each game (warm-up, model load) is not timed. Hardware per bot seat: one dedicated CPU core and one NVIDIA GPU of compute capability 7.0 or newer (V100 or newer), which the bot may use; the CPU and GPU models are recorded in each game record (`hardware`) and in `bots.json`. Run 1 was played before this rule and has no decision times. |
 | Decks | `pool/decks.json`, 200 decks; each deck includes its tower troop |
 | Schedule | full round robin; 50 matchups per pair; in each matchup each bot draws a deck uniformly from the pool; a matchup is two games on one seed, the second with the bots swapping seats (the decks stay on their seats) |
 | Seeds | commit-reveal: the SHA-256 of a secret salt and a future drand round are recorded before the run; seeds and deck draws come from the salt, the round's randomness and the matchup id (`towerbench/seeds.py`); the salt is published after the run |
@@ -52,6 +53,8 @@ Shards can run in separate processes or machines; each writes its own file and c
 
 To add bots later, commit a new run with `--after results/run1`: it schedules only the pairs that include a new bot, with its own salt and drand round. Then rate over all runs (`--runs results/run1 results/run2`).
 
+`rate` writes `ratings.json`, `summary.json` and `summary.md`. The summary has each bot's late share (`late %`: forfeited decisions over decisions, in games played with the deadline enforced; `n/a` when there are none) and marks a bot over 5% `(over)`; such a bot is left off the published list.
+
 ## Checking a run
 
 ```
@@ -59,15 +62,19 @@ python -m towerbench verify --run-dir results/run1
 python -m towerbench replay --run-dir results/run1 --install <env install> --tables <tables> --games 20
 ```
 
-`verify` checks the salt against its hash, the drand beacon, the pool file, and that every game's seed, seats and decks follow from them. `replay` replays games from their recorded actions alone, with no bots, and compares the observation hashes (every 100 ticks and at the end), the end tick and the crowns.
+`play --no-deadline` (and `commit --no-deadline`) times the decisions but forfeits none; it is for tests and checks only, and is recorded per game (`deadline_ms: null`) and in the manifest (`rules.decision_deadline_ms`, `rules.deadline_enforced`). A run committed before the deadline existed (such as run 1) has no `decision_deadline_ms` in its manifest and is played without one.
+
+`verify` checks the salt against its hash, the drand beacon, the pool file, and that every game's seed, seats and decks follow from them. `replay` replays games from their recorded actions alone, with no bots, and compares the observation hashes (every 100 ticks and at the end), the end tick and the crowns. A forfeited decision is recorded as the wait that was applied, so replay needs nothing more.
 
 ## Bot interface
 
 See `towerbench/bots/__init__.py`. A bot is made once per process, bound to the vector, told when each game starts on a battle and seat, and asked once per decision for an action for every battle and seat it plays. It reads only its seat's observation and mask (or the seat and public fields of crforge's field export). An exception makes that decision a wait and is counted in the game record.
 
+Timing: each `act` call is timed on the wall clock and every row in it is charged the whole call, since a game's action is ready only when the call returns. A bot that batches games into one call (one GPU forward for all its games) therefore has to fit the whole batch in 250 ms; a call over the limit forfeits every row in it. A bot that answers row by row sets `max_batch = 1` (as `PerSeatBot` and the scripted bot do), and its games are then given one per call and timed apart; a roster entry's `max_batch` overrides the bot's. The game clock does not run between calls (lockstep), so no game is charged for another call's time.
+
 ## Game records
 
-Game records are not published in this repository; they are available on request. Each run's `games.jsonl` has one line per game: run, game and matchup ids, seed, bots and decks by seat, tower troops, result (`seat0`, `seat1`, `draw` or `none`), crowns, end tick, faults, illegal actions and bot errors by seat, the engine pins, every non-wait action with its tick, and the observation hashes.
+Game records are not published in this repository; they are available on request. Each run's `games.jsonl` has one line per game: run, game and matchup ids, seed, bots and decks by seat, tower troops, result (`seat0`, `seat1`, `draw` or `none`), crowns, end tick, faults, illegal actions and bot errors by seat, the decision deadline in force (`deadline_ms`), and by seat the number of decisions, the number forfeited as late (`late`) and the mean, 95th percentile and maximum decision time in ms (`latency_ms`) over the timed decisions, the untimed first decision's time (`warmup_ms`), the hardware (`hardware`), the engine pins, every non-wait action with its tick, and the observation hashes.
 
 ## Licence
 

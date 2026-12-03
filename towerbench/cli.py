@@ -104,7 +104,10 @@ def cmd_commit(a):
                   "mask_version": R.MASK_VERSION, "length": "180 s, then up to 120 s overtime (engine default)",
                   "matchups_per_pair": a.matchups,
                   "deck_draw": "each bot uniformly from the pool, per matchup",
-                  "deck_swap": "game 1 keeps the decks on their seats and swaps the bots"},
+                  "deck_swap": "game 1 keeps the decks on their seats and swaps the bots",
+                  "decision_deadline_ms": None if a.no_deadline else R.DECISION_DEADLINE_MS,
+                  "deadline_enforced": not a.no_deadline,
+                  "max_late_share": R.MAX_LATE_SHARE},
         "pool": {"file": "pool/decks.json", "sha256": _sha256_file(a.pool),
                  "size": len(SC.load_pool(a.pool))},
         "bots": [{k: b[k] for k in ("id", "name", "public") if k in b} for b in roster["bots"]],
@@ -138,9 +141,22 @@ def cmd_schedule(a):
     print(f"{len(games)} games written; drand randomness {drand[:16]}...")
 
 
+def _deadline(manifest: dict, off: bool) -> float | None:
+    """The run's decision deadline: the manifest's (a run committed before the deadline existed
+    has none), or none with ``--no-deadline``."""
+    if off:
+        return None
+    return manifest["rules"].get("decision_deadline_ms")
+
+
 def cmd_play(a):
     roster = _roster(a.roster)
     run_dir = Path(a.run_dir)
+    m = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    deadline = _deadline(m, a.no_deadline)
+    if deadline is None and not a.no_deadline:
+        print("note: the manifest sets no decision deadline (committed before it existed, or with "
+              "--no-deadline); decisions are timed, none is forfeited", file=sys.stderr)
     games = [SC.GameSpec.from_json(d) for d in _read_jsonl(run_dir / "schedule.jsonl")]
     if a.pairs:
         keep = set(a.pairs)
@@ -160,8 +176,12 @@ def cmd_play(a):
     from .runner import play
 
     res = play(part, roster, pool, a.install, a.tables, run_dir / "games" / f"{a.tag}-shard-{a.shard:03d}.jsonl",
-               envs=a.envs, jvm_args=a.jvm_arg or [])
+               envs=a.envs, jvm_args=a.jvm_arg or [], deadline_ms=deadline)
     if res.get("bots"):
+        hw = res.get("hardware") or {}
+        for d in res["bots"].values():  # the evaluation hardware each bot ran on
+            if isinstance(d, dict):
+                d.setdefault("hardware", {"cpu": hw.get("cpu"), "gpu": hw.get("gpu")})
         _write_json(run_dir / "games" / f"{a.tag}-shard-{a.shard:03d}.bots.json", res["bots"])
     print(json.dumps({k: v for k, v in res.items() if k != "bots"}))
 
@@ -194,6 +214,12 @@ def cmd_merge(a):
                      for k, v in sorted(bots.items())})
     missing = [g for g in sched if g not in found]
     print(f"{len(recs)} games merged, {len(missing)} of {len(sched)} scheduled missing")
+    m = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    want = m["rules"].get("decision_deadline_ms")
+    odd = [r["game"] for r in recs if "deadline_ms" in r and r["deadline_ms"] != want]
+    if odd:
+        print(f"WARNING: {len(odd)} games were played with a decision deadline other than the "
+              f"manifest's ({want}), e.g. {odd[0]}")
 
 
 def cmd_rate(a):
@@ -205,7 +231,8 @@ def cmd_rate(a):
         records += _read_jsonl(Path(d) / "games.jsonl")
         m = json.loads((Path(d) / "manifest.json").read_text(encoding="utf-8"))
         names.update({b["id"]: b.get("name", b["id"]) for b in m["bots"]})
-    ratings = RT.fit(RT.outcomes(records))
+    anchor = None if a.anchor == "none" else a.anchor
+    ratings = RT.fit(RT.outcomes(records), anchor=anchor, anchor_rating=a.anchor_rating)
     rows = RT.summary(records, ratings)
     for r in rows:
         r["name"] = names.get(r["bot"], r["bot"])
@@ -213,20 +240,29 @@ def cmd_rate(a):
     out.mkdir(parents=True, exist_ok=True)
     _write_json(out / "ratings.json", {
         "model": "Bradley-Terry, maximum likelihood over all games",
-        "scale": R.ELO_SCALE, "base": 10, "draw": 0.5, "mean": R.ELO_MEAN, "anchor": None,
+        "scale": R.ELO_SCALE, "base": 10, "draw": 0.5, "mean": None if anchor else R.ELO_MEAN,
+        "anchor": {"bot": anchor, "rating": a.anchor_rating} if anchor else None,
         "runs": [Path(d).name for d in a.runs], "fitted_utc": _now(),
         "games_with_result": len(RT.outcomes(records)), "games": len(records),
         "ratings": {r["bot"]: r["rating"] for r in rows}})
     _write_json(out / "summary.json", rows)
-    lines = ["| bot | rating | games | wins | draws | losses | no result | score |",
-             "|---|---:|---:|---:|---:|---:|---:|---:|"]
+    lines = ["| bot | rating | games | wins | draws | losses | no result | score | late % |",
+             "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for r in rows:
+        late = "n/a" if r["late_share"] is None else f"{100 * r['late_share']:.2f}"
+        if r["over_late_limit"]:
+            late += " (over)"
         lines.append(f"| {r['name']} | {r['rating']:.0f} | {r['games']} | {r['wins']} | {r['draws']} | "
-                     f"{r['losses']} | {r['no_result']} | {r['score']:.3f} |")
+                     f"{r['losses']} | {r['no_result']} | {r['score']:.3f} | {late} |")
+    over = [r["name"] for r in rows if r["over_late_limit"]]
+    lines.append("")
+    lines.append(f"late %: decisions forfeited for missing the {R.DECISION_DEADLINE_MS:g} ms deadline, "
+                 f"in games played with it enforced (n/a: none). Over {100 * R.MAX_LATE_SHARE:g}%: "
+                 f"not listed. Over: {', '.join(over) if over else 'none'}.")
     (out / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
     if a.bootstrap:
-        ci = RT.bootstrap(records, a.bootstrap)
+        ci = RT.bootstrap(records, a.bootstrap, anchor=anchor, anchor_rating=a.anchor_rating)
         h2h = RT.head_to_head(records)
         _write_json(Path(a.notes_out or out / "notes_ci.json"), {"bootstrap_95": ci, "head_to_head": h2h})
         print(json.dumps(ci, indent=1))
@@ -311,6 +347,8 @@ def main(argv=None):
     c.add_argument("--after", nargs="*", help="earlier run dirs: their pairs are not played again")
     c.add_argument("--drand-lead", type=int, default=120)
     c.add_argument("--no-drand", action="store_true")
+    c.add_argument("--no-deadline", action="store_true",
+                   help="tests only: commit a run with no per-decision deadline (recorded in the manifest)")
     c.set_defaults(fn=cmd_commit)
 
     c = sub.add_parser("schedule")
@@ -332,6 +370,8 @@ def main(argv=None):
     c.add_argument("--pairs", nargs="*", help="only these pairs (a~b)")
     c.add_argument("--limit-per-pair", type=int, default=0, help="smoke tests: first N matchups of each pair")
     c.add_argument("--jvm-arg", action="append")
+    c.add_argument("--no-deadline", action="store_true",
+                   help="tests and checks only: time decisions but forfeit none (recorded per game)")
     c.set_defaults(fn=cmd_play)
 
     c = sub.add_parser("merge")
@@ -343,6 +383,8 @@ def main(argv=None):
     c.add_argument("--out", required=True)
     c.add_argument("--bootstrap", type=int, default=0)
     c.add_argument("--notes-out")
+    c.add_argument("--anchor", default=R.ANCHOR_BOT, help='bot id fixed at --anchor-rating, or "none" for mean 1000')
+    c.add_argument("--anchor-rating", type=float, default=R.ANCHOR_RATING)
     c.set_defaults(fn=cmd_rate)
 
     for name, fn in (("reveal", cmd_reveal), ("verify", cmd_verify)):
