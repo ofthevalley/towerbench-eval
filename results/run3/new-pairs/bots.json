@@ -1,0 +1,268 @@
+{
+  "crownzero-live": [
+    {
+      "cards_without_crownzero_facts": 8,
+      "hardware": {
+        "cpu": "AMD EPYC 9135 16-Core Processor",
+        "gpu": "NVIDIA H200 NVL, 9.0"
+      },
+      "kind": "CrownZero search (private crforge port)",
+      "port": "0.1.0",
+      "prior_sha256": "7a366ec156dad958b1b8e933c6bff26757040b6333ce3ae8f9bfb926822c8f8e",
+      "settings": {
+        "abilities": true,
+        "cadence": 10,
+        "cap_s": 0.22,
+        "forfeit_late": true,
+        "horizon_ticks": 140,
+        "reply": "defender",
+        "reply_ticks": 20,
+        "reserve": 1.0,
+        "reserve_elixir": 4.0,
+        "reserve_per_threat": 1.0
+      }
+    },
+    {
+      "cards_without_crownzero_facts": 8,
+      "hardware": {
+        "cpu": "Intel(R) Xeon(R) Gold 6132 CPU @ 2.60GHz",
+        "gpu": "Tesla V100-PCIE-16GB, 7.0"
+      },
+      "kind": "CrownZero search (private crforge port)",
+      "port": "0.1.0",
+      "prior_sha256": "7a366ec156dad958b1b8e933c6bff26757040b6333ce3ae8f9bfb926822c8f8e",
+      "settings": {
+        "abilities": true,
+        "cadence": 10,
+        "cap_s": 0.22,
+        "forfeit_late": true,
+        "horizon_ticks": 140,
+        "reply": "defender",
+        "reply_ticks": 20,
+        "reserve": 1.0,
+        "reserve_elixir": 4.0,
+        "reserve_per_threat": 1.0
+      }
+    },
+    {
+      "cards_without_crownzero_facts": 8,
+      "hardware": {
+        "cpu": "Intel(R) Xeon(R) Gold 6242 CPU @ 2.80GHz",
+        "gpu": "Tesla V100S-PCIE-32GB, 7.0"
+      },
+      "kind": "CrownZero search (private crforge port)",
+      "port": "0.1.0",
+      "prior_sha256": "7a366ec156dad958b1b8e933c6bff26757040b6333ce3ae8f9bfb926822c8f8e",
+      "settings": {
+        "abilities": true,
+        "cadence": 10,
+        "cap_s": 0.22,
+        "forfeit_late": true,
+        "horizon_ticks": 140,
+        "reply": "defender",
+        "reply_ticks": 20,
+        "reserve": 1.0,
+        "reserve_elixir": 4.0,
+        "reserve_per_threat": 1.0
+      }
+    },
+    {
+      "cards_without_crownzero_facts": 8,
+      "hardware": {
+        "cpu": "Intel(R) Xeon(R) Gold 6326 CPU @ 2.90GHz",
+        "gpu": "NVIDIA A100 80GB PCIe, 8.0"
+      },
+      "kind": "CrownZero search (private crforge port)",
+      "port": "0.1.0",
+      "prior_sha256": "7a366ec156dad958b1b8e933c6bff26757040b6333ce3ae8f9bfb926822c8f8e",
+      "settings": {
+        "abilities": true,
+        "cadence": 10,
+        "cap_s": 0.22,
+        "forfeit_late": true,
+        "horizon_ticks": 140,
+        "reply": "defender",
+        "reply_ticks": 20,
+        "reserve": 1.0,
+        "reserve_elixir": 4.0,
+        "reserve_per_threat": 1.0
+      }
+    },
+    {
+      "cards_without_crownzero_facts": 8,
+      "hardware": {
+        "cpu": "Intel(R) Xeon(R) Gold 6426Y",
+        "gpu": "NVIDIA L40S, 8.9"
+      },
+      "kind": "CrownZero search (private crforge port)",
+      "port": "0.1.0",
+      "prior_sha256": "7a366ec156dad958b1b8e933c6bff26757040b6333ce3ae8f9bfb926822c8f8e",
+      "settings": {
+        "abilities": true,
+        "cadence": 10,
+        "cap_s": 0.22,
+        "forfeit_late": true,
+        "horizon_ticks": 140,
+        "reply": "defender",
+        "reply_ticks": 20,
+        "reserve": 1.0,
+        "reserve_elixir": 4.0,
+        "reserve_per_threat": 1.0
+      }
+    }
+  ],
+  "firstlight-everlight": [
+    {
+      "adapter_files_sha256": "3ad7c3369b859c4385b319002c84a45c65637f1db81611daa4f6ef332bacdf7c",
+      "decoding": "FirstLight V4 (yes-delay) deterministic act, delay policy earliest; first play of the decoded sequence",
+      "device_class": "cuda",
+      "gpu": "NVIDIA A100 80GB PCIe",
+      "gpu_numerics": "fp32 (TF32 off)",
+      "hardware": {
+        "cpu": "Intel(R) Xeon(R) Gold 6326 CPU @ 2.90GHz",
+        "gpu": "NVIDIA A100 80GB PCIe, 8.0"
+      },
+      "kind": "FirstLight Everlight (adapted)",
+      "model_sha256": "d906e131288f810b6409f6760b4b080dc66ba3ce42829ce89fe96db9d9e70965",
+      "runtime_manifest_sha256": "61ac78b14b65817ed89036715e27cffae3f50b8dc676e40cc6cf7da40a072a55",
+      "source_checkpoint_sha256": "39e3a6e9929227aea0ad9841c5aa050ac10fa0061b8aa969708331a0f73adf12"
+    },
+    {
+      "adapter_files_sha256": "3ad7c3369b859c4385b319002c84a45c65637f1db81611daa4f6ef332bacdf7c",
+      "decoding": "FirstLight V4 (yes-delay) deterministic act, delay policy earliest; first play of the decoded sequence",
+      "device_class": "cuda",
+      "gpu": "NVIDIA H200 NVL",
+      "gpu_numerics": "fp32 (TF32 off)",
+      "hardware": {
+        "cpu": "AMD EPYC 9135 16-Core Processor",
+        "gpu": "NVIDIA H200 NVL, 9.0"
+      },
+      "kind": "FirstLight Everlight (adapted)",
+      "model_sha256": "d906e131288f810b6409f6760b4b080dc66ba3ce42829ce89fe96db9d9e70965",
+      "runtime_manifest_sha256": "61ac78b14b65817ed89036715e27cffae3f50b8dc676e40cc6cf7da40a072a55",
+      "source_checkpoint_sha256": "39e3a6e9929227aea0ad9841c5aa050ac10fa0061b8aa969708331a0f73adf12"
+    },
+    {
+      "adapter_files_sha256": "3ad7c3369b859c4385b319002c84a45c65637f1db81611daa4f6ef332bacdf7c",
+      "decoding": "FirstLight V4 (yes-delay) deterministic act, delay policy earliest; first play of the decoded sequence",
+      "device_class": "cuda",
+      "gpu": "NVIDIA L40S",
+      "gpu_numerics": "fp32 (TF32 off)",
+      "hardware": {
+        "cpu": "Intel(R) Xeon(R) Gold 6426Y",
+        "gpu": "NVIDIA L40S, 8.9"
+      },
+      "kind": "FirstLight Everlight (adapted)",
+      "model_sha256": "d906e131288f810b6409f6760b4b080dc66ba3ce42829ce89fe96db9d9e70965",
+      "runtime_manifest_sha256": "61ac78b14b65817ed89036715e27cffae3f50b8dc676e40cc6cf7da40a072a55",
+      "source_checkpoint_sha256": "39e3a6e9929227aea0ad9841c5aa050ac10fa0061b8aa969708331a0f73adf12"
+    },
+    {
+      "adapter_files_sha256": "3ad7c3369b859c4385b319002c84a45c65637f1db81611daa4f6ef332bacdf7c",
+      "decoding": "FirstLight V4 (yes-delay) deterministic act, delay policy earliest; first play of the decoded sequence",
+      "device_class": "cuda",
+      "gpu": "Tesla V100-PCIE-16GB",
+      "gpu_numerics": "fp32 (TF32 off)",
+      "hardware": {
+        "cpu": "Intel(R) Xeon(R) Gold 6132 CPU @ 2.60GHz",
+        "gpu": "Tesla V100-PCIE-16GB, 7.0"
+      },
+      "kind": "FirstLight Everlight (adapted)",
+      "model_sha256": "d906e131288f810b6409f6760b4b080dc66ba3ce42829ce89fe96db9d9e70965",
+      "runtime_manifest_sha256": "61ac78b14b65817ed89036715e27cffae3f50b8dc676e40cc6cf7da40a072a55",
+      "source_checkpoint_sha256": "39e3a6e9929227aea0ad9841c5aa050ac10fa0061b8aa969708331a0f73adf12"
+    },
+    {
+      "adapter_files_sha256": "3ad7c3369b859c4385b319002c84a45c65637f1db81611daa4f6ef332bacdf7c",
+      "decoding": "FirstLight V4 (yes-delay) deterministic act, delay policy earliest; first play of the decoded sequence",
+      "device_class": "cuda",
+      "gpu": "Tesla V100S-PCIE-32GB",
+      "gpu_numerics": "fp32 (TF32 off)",
+      "hardware": {
+        "cpu": "Intel(R) Xeon(R) Gold 6242 CPU @ 2.80GHz",
+        "gpu": "Tesla V100S-PCIE-32GB, 7.0"
+      },
+      "kind": "FirstLight Everlight (adapted)",
+      "model_sha256": "d906e131288f810b6409f6760b4b080dc66ba3ce42829ce89fe96db9d9e70965",
+      "runtime_manifest_sha256": "61ac78b14b65817ed89036715e27cffae3f50b8dc676e40cc6cf7da40a072a55",
+      "source_checkpoint_sha256": "39e3a6e9929227aea0ad9841c5aa050ac10fa0061b8aa969708331a0f73adf12"
+    }
+  ],
+  "royalefish-b-general-v275": [
+    {
+      "adapter_files_sha256": "29a09d1e416a588dd99898295f5a4ff4c674d02e2d3893e4865afca03864d440",
+      "adapter_version": "0.2.0",
+      "checkpoint_sha256": "fd756235ec2583f67672efd299091392713fbac4d506c6f3c8d5be6f55af781c",
+      "decoding": "RoyaleFish V4 behaviour sampling (sample_for_ppo_rollout, checkpoint temperatures: gate 0.3, action 1, continue 1), every decision, first play of the decoded sequence",
+      "device_class": "cuda",
+      "gpu": "NVIDIA A100 80GB PCIe",
+      "gpu_numerics": "fp32 (TF32 off), sampling on the CPU generator",
+      "hardware": {
+        "cpu": "Intel(R) Xeon(R) Gold 6326 CPU @ 2.90GHz",
+        "gpu": "NVIDIA A100 80GB PCIe, 8.0"
+      },
+      "kind": "RoyaleFish B-general-v275 (adapted)",
+      "update_step": 275
+    },
+    {
+      "adapter_files_sha256": "29a09d1e416a588dd99898295f5a4ff4c674d02e2d3893e4865afca03864d440",
+      "adapter_version": "0.2.0",
+      "checkpoint_sha256": "fd756235ec2583f67672efd299091392713fbac4d506c6f3c8d5be6f55af781c",
+      "decoding": "RoyaleFish V4 behaviour sampling (sample_for_ppo_rollout, checkpoint temperatures: gate 0.3, action 1, continue 1), every decision, first play of the decoded sequence",
+      "device_class": "cuda",
+      "gpu": "NVIDIA H200 NVL",
+      "gpu_numerics": "fp32 (TF32 off), sampling on the CPU generator",
+      "hardware": {
+        "cpu": "AMD EPYC 9135 16-Core Processor",
+        "gpu": "NVIDIA H200 NVL, 9.0"
+      },
+      "kind": "RoyaleFish B-general-v275 (adapted)",
+      "update_step": 275
+    },
+    {
+      "adapter_files_sha256": "29a09d1e416a588dd99898295f5a4ff4c674d02e2d3893e4865afca03864d440",
+      "adapter_version": "0.2.0",
+      "checkpoint_sha256": "fd756235ec2583f67672efd299091392713fbac4d506c6f3c8d5be6f55af781c",
+      "decoding": "RoyaleFish V4 behaviour sampling (sample_for_ppo_rollout, checkpoint temperatures: gate 0.3, action 1, continue 1), every decision, first play of the decoded sequence",
+      "device_class": "cuda",
+      "gpu": "NVIDIA L40S",
+      "gpu_numerics": "fp32 (TF32 off), sampling on the CPU generator",
+      "hardware": {
+        "cpu": "Intel(R) Xeon(R) Gold 6426Y",
+        "gpu": "NVIDIA L40S, 8.9"
+      },
+      "kind": "RoyaleFish B-general-v275 (adapted)",
+      "update_step": 275
+    },
+    {
+      "adapter_files_sha256": "29a09d1e416a588dd99898295f5a4ff4c674d02e2d3893e4865afca03864d440",
+      "adapter_version": "0.2.0",
+      "checkpoint_sha256": "fd756235ec2583f67672efd299091392713fbac4d506c6f3c8d5be6f55af781c",
+      "decoding": "RoyaleFish V4 behaviour sampling (sample_for_ppo_rollout, checkpoint temperatures: gate 0.3, action 1, continue 1), every decision, first play of the decoded sequence",
+      "device_class": "cuda",
+      "gpu": "Tesla V100-PCIE-16GB",
+      "gpu_numerics": "fp32 (TF32 off), sampling on the CPU generator",
+      "hardware": {
+        "cpu": "Intel(R) Xeon(R) Gold 6132 CPU @ 2.60GHz",
+        "gpu": "Tesla V100-PCIE-16GB, 7.0"
+      },
+      "kind": "RoyaleFish B-general-v275 (adapted)",
+      "update_step": 275
+    },
+    {
+      "adapter_files_sha256": "29a09d1e416a588dd99898295f5a4ff4c674d02e2d3893e4865afca03864d440",
+      "adapter_version": "0.2.0",
+      "checkpoint_sha256": "fd756235ec2583f67672efd299091392713fbac4d506c6f3c8d5be6f55af781c",
+      "decoding": "RoyaleFish V4 behaviour sampling (sample_for_ppo_rollout, checkpoint temperatures: gate 0.3, action 1, continue 1), every decision, first play of the decoded sequence",
+      "device_class": "cuda",
+      "gpu": "Tesla V100S-PCIE-32GB",
+      "gpu_numerics": "fp32 (TF32 off), sampling on the CPU generator",
+      "hardware": {
+        "cpu": "Intel(R) Xeon(R) Gold 6242 CPU @ 2.80GHz",
+        "gpu": "Tesla V100S-PCIE-32GB, 7.0"
+      },
+      "kind": "RoyaleFish B-general-v275 (adapted)",
+      "update_step": 275
+    }
+  ]
+}

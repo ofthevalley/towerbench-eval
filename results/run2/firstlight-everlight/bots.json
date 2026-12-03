@@ -1,0 +1,44 @@
+{
+  "crforge-scripted": {
+    "kind": "crforge_env.ScriptedBot",
+    "settings": "defaults"
+  },
+  "firstlight-everlight": {
+    "kind": "FirstLight Everlight (adapted)",
+    "model_sha256": "d906e131288f810b6409f6760b4b080dc66ba3ce42829ce89fe96db9d9e70965",
+    "source_checkpoint_sha256": "39e3a6e9929227aea0ad9841c5aa050ac10fa0061b8aa969708331a0f73adf12",
+    "adapter_files_sha256": "3ad7c3369b859c4385b319002c84a45c65637f1db81611daa4f6ef332bacdf7c",
+    "runtime_manifest_sha256": "61ac78b14b65817ed89036715e27cffae3f50b8dc676e40cc6cf7da40a072a55",
+    "device_class": "cpu",
+    "decoding": "FirstLight V4 (yes-delay) deterministic act, delay policy earliest; first play of the decoded sequence"
+  },
+  "firstlight-general": {
+    "kind": "FirstLight General (adapted)",
+    "model_sha256": "1e0464cfc8f78776e1f480bc9535d266d4e7f34b7e5bc277f775a8d7fe9d9a53",
+    "adapter_files_sha256": "e77856dc93357aa5d0a16be693b7b16ebd2207f3d4df12725821ed029f159b95",
+    "decoding": "FirstLight V4 decoder (deterministic), first play of the decoded sequence"
+  },
+  "lily-il-20261130": {
+    "kind": "clash-ai PolicyNet",
+    "checkpoint_sha256": "fc31a2a8b96a1e83705ecee582e2a8eafe1632ffb19aa093ec8bb57689179398",
+    "step": 26000,
+    "decoding": "clash-ai NetPolicy defaults: sample type then tile, temperature 1, card temperature 1, tile temperature 1, top-p 1",
+    "device_class": "cpu",
+    "bf16_autocast": false
+  },
+  "lily-ppo-20261202": {
+    "kind": "clash-ai PolicyNet",
+    "checkpoint_sha256": "ed67639c0e790ab676b34e1acda6e5bd4d2b0b0021ccd7a9e0acd9e61c0ceae6",
+    "step": 519,
+    "decoding": "clash-ai NetPolicy defaults: sample type then tile, temperature 1, card temperature 1, tile temperature 1, top-p 1",
+    "device_class": "cpu",
+    "bf16_autocast": false
+  },
+  "royalefish-b-general-12m-424k": {
+    "kind": "RoyaleFish B-general-12m-424k (adapted)",
+    "checkpoint_sha256": "83d550fdcf6aae2d08f0da4bfc93245a79120d69878e7ee55d997fa6159bb220",
+    "adapter_version": "0.1.1",
+    "adapter_file_sha256": "ced1976f884a003e941f46bb3ef05c19172fc4e46f493e9a261645f6de137e21",
+    "decoding": "RoyaleFish league_common._act sampling, decides every 10 ticks (its own rhythm)"
+  }
+}

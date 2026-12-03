@@ -1,0 +1,33 @@
+{
+  "model": "Bradley-Terry, maximum likelihood over all games",
+  "scale": 400.0,
+  "base": 10,
+  "draw": 0.5,
+  "mean": null,
+  "anchor": {
+    "bot": "lily-il-20261130",
+    "rating": 1000.0
+  },
+  "runs": [
+    "run1",
+    "royalefish-v275",
+    "firstlight-everlight",
+    "crownzero",
+    "new-pairs",
+    "crownzero-replay"
+  ],
+  "fitted_utc": "2026-12-03T16:48:59Z",
+  "replaced_games_left_out": 500,
+  "games_with_result": 2800,
+  "games": 2800,
+  "ratings": {
+    "firstlight-everlight": 1211.7,
+    "royalefish-b-general-v275": 1206.3,
+    "lily-ppo-20261202": 1143.6,
+    "firstlight-general": 1082.3,
+    "royalefish-b-general-12m-424k": 1075.6,
+    "lily-il-20261130": 1000.0,
+    "crownzero-live": 771.6,
+    "crforge-scripted": 452.5
+  }
+}

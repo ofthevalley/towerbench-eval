@@ -1,0 +1,121 @@
+{
+  "run": "run2-royalefish-v275",
+  "committed_utc": "2026-12-02T18:31:21Z",
+  "salt_sha256": "fd338ae59721044e408b507c6f66056ab82549710089f9681e1fc41ef5d1615e",
+  "drand": {
+    "url": "https://api.drand.sh",
+    "chain_hash": "8990e7a9aaed2ffed73dbd7092123d6f289930540d7651336225dc172e51b2ce",
+    "public_key": "868f005eb8e6e4ca0a47c8a77ceaa5309a47978a7c71bc5cce96366b5d7a569937c529eeda66c7293784a9402801af31",
+    "period": 30,
+    "genesis_time": 1595431050,
+    "round": 6693512,
+    "round_time_utc": "2026-12-02T18:33:00Z"
+  },
+  "derivation": "towerbench/seeds.py v1 (HMAC-SHA256 keyed with the salt)",
+  "engine": {
+    "repo": "https://github.com/voonhous/crforge",
+    "tag": "v16.635.13-range-16.635.10-16.635.13",
+    "commit": "1f4243c4aec474199ba83edc329b651686c350c6",
+    "game_data": "16.635.8",
+    "env": "crforge-env 0.1.0"
+  },
+  "rules": {
+    "decision_ticks": 5,
+    "card_level": 11,
+    "tower_level": 11,
+    "command_delay_ticks": 20,
+    "mask_version": 2,
+    "length": "180 s, then up to 120 s overtime (engine default)",
+    "matchups_per_pair": 50,
+    "deck_draw": "each bot uniformly from the pool, per matchup",
+    "deck_swap": "game 1 keeps the decks on their seats and swaps the bots"
+  },
+  "pool": {
+    "file": "pool/decks.json",
+    "sha256": "f2c2d05f18bf76191009775109b075a69fa60987c92738c4f4c5cae5c045a77d",
+    "size": 200
+  },
+  "bots": [
+    {
+      "id": "lily-ppo-20261202",
+      "name": "Lily PPO (2 Dec 2026)",
+      "public": {
+        "source": "github.com/ofthevalley/clash-ai (fork of github.com/ethan-mcgee/clash-ai, MIT)",
+        "file": "checkpoints/lily-ppo-20261202.pt",
+        "checkpoint_sha256": "ed67639c0e790ab676b34e1acda6e5bd4d2b0b0021ccd7a9e0acd9e61c0ceae6",
+        "decoding": "clash-ai NetPolicy defaults (sampled, temperature 1)"
+      }
+    },
+    {
+      "id": "lily-il-20261130",
+      "name": "Lily IL (30 Nov 2026)",
+      "public": {
+        "source": "github.com/ofthevalley/clash-ai (fork of github.com/ethan-mcgee/clash-ai, MIT)",
+        "file": "checkpoints/lily-il-20261130.pt",
+        "checkpoint_sha256": "fc31a2a8b96a1e83705ecee582e2a8eafe1632ffb19aa093ec8bb57689179398",
+        "decoding": "clash-ai NetPolicy defaults (sampled, temperature 1)"
+      }
+    },
+    {
+      "id": "crforge-scripted",
+      "name": "crforge ScriptedBot",
+      "public": {
+        "source": "github.com/voonhous/crforge python/crforge_env/scripted.py (Apache-2.0)",
+        "settings": "defaults"
+      }
+    },
+    {
+      "id": "firstlight-general",
+      "name": "FirstLight General (adapted)",
+      "public": {
+        "source": "github.com/Jaasssoooonnnnn/FirstLight_CR (Apache-2.0), General checkpoint, 16.635 vocabulary export",
+        "model_sha256": "1e0464cfc8f78776e1f480bc9535d266d4e7f34b7e5bc277f775a8d7fe9d9a53",
+        "adapter": "unpublished; may handicap the bot"
+      }
+    },
+    {
+      "id": "royalefish-b-general-12m-424k",
+      "name": "RoyaleFish B-general-12m-424k (adapted)",
+      "public": {
+        "source": "github.com/fabiospalla9-tech/RoyaleFish (Apache-2.0) models/B-general-12m-424k.pt",
+        "checkpoint_sha256": "83d550fdcf6aae2d08f0da4bfc93245a79120d69878e7ee55d997fa6159bb220",
+        "adapter": "unpublished; may handicap the bot"
+      }
+    },
+    {
+      "id": "royalefish-b-general-v275",
+      "name": "RoyaleFish B-general-v275 (adapted)",
+      "public": {
+        "source": "github.com/fabiospalla9-tech/RoyaleFish (Apache-2.0) models/B-general-v275.pt",
+        "checkpoint_sha256": "fd756235ec2583f67672efd299091392713fbac4d506c6f3c8d5be6f55af781c",
+        "adapter": "unpublished; may handicap the bot"
+      }
+    }
+  ],
+  "pairs": [
+    [
+      "crforge-scripted",
+      "royalefish-b-general-v275"
+    ],
+    [
+      "firstlight-general",
+      "royalefish-b-general-v275"
+    ],
+    [
+      "lily-il-20261130",
+      "royalefish-b-general-v275"
+    ],
+    [
+      "lily-ppo-20261202",
+      "royalefish-b-general-v275"
+    ],
+    [
+      "royalefish-b-general-12m-424k",
+      "royalefish-b-general-v275"
+    ]
+  ],
+  "after_runs": [
+    "run1"
+  ],
+  "code_commit": "4635d1692b43d9609d6b2e73b75cde07483d2836"
+}

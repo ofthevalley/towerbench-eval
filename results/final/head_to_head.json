@@ -1,0 +1,226 @@
+{
+ "crforge-scripted~crownzero-live": {
+  "first_wins": 14,
+  "draws": 0,
+  "second_wins": 86,
+  "runs": [
+   "run4-crownzero-replay"
+  ]
+ },
+ "crforge-scripted~firstlight-everlight": {
+  "first_wins": 2,
+  "draws": 1,
+  "second_wins": 97,
+  "runs": [
+   "run2-firstlight-everlight"
+  ]
+ },
+ "crforge-scripted~firstlight-general": {
+  "first_wins": 3,
+  "draws": 0,
+  "second_wins": 97,
+  "runs": [
+   "run1"
+  ]
+ },
+ "crforge-scripted~lily-il-20261130": {
+  "first_wins": 7,
+  "draws": 0,
+  "second_wins": 93,
+  "runs": [
+   "run1"
+  ]
+ },
+ "crforge-scripted~lily-ppo-20261202": {
+  "first_wins": 0,
+  "draws": 0,
+  "second_wins": 100,
+  "runs": [
+   "run1"
+  ]
+ },
+ "crforge-scripted~royalefish-b-general-12m-424k": {
+  "first_wins": 1,
+  "draws": 0,
+  "second_wins": 99,
+  "runs": [
+   "run1"
+  ]
+ },
+ "crforge-scripted~royalefish-b-general-v275": {
+  "first_wins": 0,
+  "draws": 0,
+  "second_wins": 100,
+  "runs": [
+   "run2-royalefish-v275"
+  ]
+ },
+ "crownzero-live~firstlight-everlight": {
+  "first_wins": 2,
+  "draws": 0,
+  "second_wins": 98,
+  "runs": [
+   "run3-new-pairs"
+  ]
+ },
+ "crownzero-live~firstlight-general": {
+  "first_wins": 23,
+  "draws": 0,
+  "second_wins": 77,
+  "runs": [
+   "run4-crownzero-replay"
+  ]
+ },
+ "crownzero-live~lily-il-20261130": {
+  "first_wins": 19,
+  "draws": 0,
+  "second_wins": 81,
+  "runs": [
+   "run4-crownzero-replay"
+  ]
+ },
+ "crownzero-live~lily-ppo-20261202": {
+  "first_wins": 7,
+  "draws": 0,
+  "second_wins": 93,
+  "runs": [
+   "run4-crownzero-replay"
+  ]
+ },
+ "crownzero-live~royalefish-b-general-12m-424k": {
+  "first_wins": 16,
+  "draws": 0,
+  "second_wins": 84,
+  "runs": [
+   "run4-crownzero-replay"
+  ]
+ },
+ "crownzero-live~royalefish-b-general-v275": {
+  "first_wins": 9,
+  "draws": 0,
+  "second_wins": 91,
+  "runs": [
+   "run3-new-pairs"
+  ]
+ },
+ "firstlight-everlight~firstlight-general": {
+  "first_wins": 7,
+  "draws": 8,
+  "second_wins": 85,
+  "runs": [
+   "run2-firstlight-everlight"
+  ]
+ },
+ "firstlight-everlight~lily-il-20261130": {
+  "first_wins": 89,
+  "draws": 2,
+  "second_wins": 9,
+  "runs": [
+   "run2-firstlight-everlight"
+  ]
+ },
+ "firstlight-everlight~lily-ppo-20261202": {
+  "first_wins": 74,
+  "draws": 0,
+  "second_wins": 26,
+  "runs": [
+   "run2-firstlight-everlight"
+  ]
+ },
+ "firstlight-everlight~royalefish-b-general-12m-424k": {
+  "first_wins": 78,
+  "draws": 4,
+  "second_wins": 18,
+  "runs": [
+   "run2-firstlight-everlight"
+  ]
+ },
+ "firstlight-everlight~royalefish-b-general-v275": {
+  "first_wins": 65,
+  "draws": 0,
+  "second_wins": 35,
+  "runs": [
+   "run3-new-pairs"
+  ]
+ },
+ "firstlight-general~lily-il-20261130": {
+  "first_wins": 49,
+  "draws": 0,
+  "second_wins": 51,
+  "runs": [
+   "run1"
+  ]
+ },
+ "firstlight-general~lily-ppo-20261202": {
+  "first_wins": 30,
+  "draws": 0,
+  "second_wins": 70,
+  "runs": [
+   "run1"
+  ]
+ },
+ "firstlight-general~royalefish-b-general-12m-424k": {
+  "first_wins": 38,
+  "draws": 0,
+  "second_wins": 62,
+  "runs": [
+   "run1"
+  ]
+ },
+ "firstlight-general~royalefish-b-general-v275": {
+  "first_wins": 22,
+  "draws": 0,
+  "second_wins": 78,
+  "runs": [
+   "run2-royalefish-v275"
+  ]
+ },
+ "lily-il-20261130~lily-ppo-20261202": {
+  "first_wins": 30,
+  "draws": 0,
+  "second_wins": 70,
+  "runs": [
+   "run1"
+  ]
+ },
+ "lily-il-20261130~royalefish-b-general-12m-424k": {
+  "first_wins": 40,
+  "draws": 0,
+  "second_wins": 60,
+  "runs": [
+   "run1"
+  ]
+ },
+ "lily-il-20261130~royalefish-b-general-v275": {
+  "first_wins": 24,
+  "draws": 0,
+  "second_wins": 76,
+  "runs": [
+   "run2-royalefish-v275"
+  ]
+ },
+ "lily-ppo-20261202~royalefish-b-general-12m-424k": {
+  "first_wins": 59,
+  "draws": 0,
+  "second_wins": 41,
+  "runs": [
+   "run1"
+  ]
+ },
+ "lily-ppo-20261202~royalefish-b-general-v275": {
+  "first_wins": 39,
+  "draws": 0,
+  "second_wins": 61,
+  "runs": [
+   "run2-royalefish-v275"
+  ]
+ },
+ "royalefish-b-general-12m-424k~royalefish-b-general-v275": {
+  "first_wins": 30,
+  "draws": 0,
+  "second_wins": 70,
+  "runs": [
+   "run2-royalefish-v275"
+  ]
+ }
+}
