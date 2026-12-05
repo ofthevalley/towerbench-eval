@@ -92,6 +92,8 @@ def cmd_commit(a):
                              for d in a.replaces],
                     "bots": sorted(a.replaces_bots),
                     "reason": a.replaces_reason}
+    if a.deck_draw == "usage":
+        SC.load_weights(a.weights, len(SC.load_pool(a.pool)))
     salt = S.new_salt()
     salt_path = Path(a.salt_out)
     if salt_path.exists():
@@ -110,20 +112,25 @@ def cmd_commit(a):
         "run": a.run, "committed_utc": _now(),
         "salt_sha256": S.commitment(salt),
         "drand": drand,
-        "derivation": "towerbench/seeds.py v1 (HMAC-SHA256 keyed with the salt)",
+        "derivation": ("towerbench/seeds.py v1 (HMAC-SHA256 keyed with the salt)" if a.deck_draw == "uniform" else
+                       "towerbench/seeds.py v1 seeds, v2 usage-weighted deck draws (HMAC-SHA256 keyed with the salt)"),
         "engine": {"repo": R.ENGINE_REPO, "tag": R.ENGINE_TAG, "commit": R.ENGINE_COMMIT,
                    "game_data": R.GAME_DATA, "env": "crforge-env 0.1.0"},
         "rules": {"decision_ticks": R.DECISION_TICKS, "card_level": R.CARD_LEVEL,
                   "tower_level": R.TOWER_LEVEL, "command_delay_ticks": R.COMMAND_DELAY_TICKS,
                   "mask_version": R.MASK_VERSION, "length": "180 s, then up to 120 s overtime (engine default)",
                   "matchups_per_pair": a.matchups,
-                  "deck_draw": "each bot uniformly from the pool, per matchup",
+                  "deck_draw": ("each bot uniformly from the pool, per matchup" if a.deck_draw == "uniform" else
+                                "each bot from the pool in proportion to the deck weights (how often each deck was "
+                                "played in the replay set), per matchup"),
                   "deck_swap": "game 1 keeps the decks on their seats and swaps the bots",
                   "decision_deadline_ms": None if a.no_deadline else R.DECISION_DEADLINE_MS,
                   "deadline_enforced": not a.no_deadline,
                   "max_late_share": R.MAX_LATE_SHARE},
         "pool": {"file": "pool/decks.json", "sha256": _sha256_file(a.pool),
-                 "size": len(SC.load_pool(a.pool))},
+                 "size": len(SC.load_pool(a.pool)),
+                 **({"weights": {"file": "pool/deck_weights.json", "sha256": _sha256_file(a.weights)}}
+                    if a.deck_draw == "usage" else {})},
         "bots": [{k: b[k] for k in ("id", "name", "public") if k in b} for b in roster["bots"]],
         "pairs": [list(p) for p in pairs],
         "after_runs": [Path(d).name for d in (a.after or [])],
@@ -132,6 +139,17 @@ def cmd_commit(a):
     }
     _write_json(run_dir / "manifest.json", manifest)
     print(json.dumps({"salt_sha256": manifest["salt_sha256"], "drand": drand, "pairs": len(pairs)}, indent=2))
+
+
+def _run_weights(m: dict, weights_path, pool_size: int) -> tuple[list[int] | None, str | None]:
+    """The run's deck weights (None for a v1 uniform run), or an error message when the weights
+    file differs from the committed one."""
+    committed = m["pool"].get("weights")
+    if committed is None:
+        return None, None
+    if _sha256_file(weights_path) != committed["sha256"]:
+        return None, "deck weights file differs from the committed one"
+    return SC.load_weights(weights_path, pool_size), None
 
 
 def cmd_schedule(a):
@@ -147,8 +165,12 @@ def cmd_schedule(a):
     else:
         drand = "none"
     pool = SC.load_pool(a.pool)
+    weights, err = _run_weights(m, a.weights, len(pool))
+    if err:
+        sys.exit(err)
     bots = sorted({b for p in m["pairs"] for b in p})
-    games = SC.build(m["run"], salt, drand, bots, len(pool), m["rules"]["matchups_per_pair"])
+    games = SC.build(m["run"], salt, drand, bots, len(pool), m["rules"]["matchups_per_pair"],
+                     weights=weights)
     games = [g for g in games if list(g.pair) in m["pairs"]]
     with open(run_dir / "schedule.jsonl", "w", encoding="utf-8") as f:
         for g in games:
@@ -296,7 +318,7 @@ def cmd_rate(a):
         print(json.dumps(ci, indent=1))
 
 
-def _check_schedule(run_dir: Path, salt: bytes, pool_path) -> tuple[bool, str]:
+def _check_schedule(run_dir: Path, salt: bytes, pool_path, weights_path=None) -> tuple[bool, str]:
     m = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
     if S.commitment(salt) != m["salt_sha256"]:
         return False, "salt does not match the commitment"
@@ -311,9 +333,12 @@ def _check_schedule(run_dir: Path, salt: bytes, pool_path) -> tuple[bool, str]:
     pool = SC.load_pool(pool_path)
     if _sha256_file(pool_path) != m["pool"]["sha256"]:
         return False, "pool file differs from the committed one"
+    weights, err = _run_weights(m, weights_path, len(pool))
+    if err:
+        return False, err
     bots = sorted({b for p in m["pairs"] for b in p})
     want = {g.game: g.to_json() for g in SC.build(m["run"], salt, drand, bots, len(pool),
-                                                  m["rules"]["matchups_per_pair"])
+                                                  m["rules"]["matchups_per_pair"], weights=weights)
             if list(g.pair) in m["pairs"]}
     sched = {d["game"]: d for d in _read_jsonl(run_dir / "schedule.jsonl")}
     if sched != want:
@@ -330,7 +355,7 @@ def _check_schedule(run_dir: Path, salt: bytes, pool_path) -> tuple[bool, str]:
 def cmd_reveal(a):
     run_dir = Path(a.run_dir)
     salt = bytes.fromhex(Path(a.salt).read_text(encoding="utf-8").strip())
-    ok, msg = _check_schedule(run_dir, salt, a.pool)
+    ok, msg = _check_schedule(run_dir, salt, a.pool, a.weights)
     if not ok:
         sys.exit(msg)
     (run_dir / "salt.txt").write_text(salt.hex() + "\n", encoding="utf-8")
@@ -340,7 +365,7 @@ def cmd_reveal(a):
 def cmd_verify(a):
     run_dir = Path(a.run_dir)
     salt = bytes.fromhex((run_dir / "salt.txt").read_text(encoding="utf-8").strip())
-    ok, msg = _check_schedule(run_dir, salt, a.pool)
+    ok, msg = _check_schedule(run_dir, salt, a.pool, a.weights)
     print(("OK: " if ok else "FAIL: ") + msg)
     sys.exit(0 if ok else 1)
 
@@ -364,6 +389,7 @@ def main(argv=None):
     sub = p.add_subparsers(dest="cmd", required=True)
     here = Path(__file__).resolve().parent.parent
     pool_default = str(here / "pool" / "decks.json")
+    weights_default = str(here / "pool" / "deck_weights.json")
 
     c = sub.add_parser("commit")
     c.add_argument("--run", required=True)
@@ -382,12 +408,17 @@ def main(argv=None):
                    help="earlier run dirs whose games of --replaces-bots this run replays (rate drops them)")
     c.add_argument("--replaces-bots", nargs="*")
     c.add_argument("--replaces-reason", default="played again with the decision deadline enforced")
+    c.add_argument("--deck-draw", choices=("usage", "uniform"), default="usage",
+                   help="usage (default since 5 Dec 2026): decks in proportion to how often they were played; "
+                        "uniform: every deck equally (runs 1-4)")
+    c.add_argument("--weights", default=weights_default, help="deck weights for --deck-draw usage")
     c.set_defaults(fn=cmd_commit)
 
     c = sub.add_parser("schedule")
     c.add_argument("--run-dir", required=True)
     c.add_argument("--salt", required=True)
     c.add_argument("--pool", default=pool_default)
+    c.add_argument("--weights", default=weights_default, help="used only if the run committed deck weights")
     c.set_defaults(fn=cmd_schedule)
 
     c = sub.add_parser("play")
@@ -426,6 +457,7 @@ def main(argv=None):
         if name == "reveal":
             c.add_argument("--salt", required=True)
         c.add_argument("--pool", default=pool_default)
+        c.add_argument("--weights", default=weights_default, help="used only if the run committed deck weights")
         c.set_defaults(fn=fn)
 
     c = sub.add_parser("replay")
