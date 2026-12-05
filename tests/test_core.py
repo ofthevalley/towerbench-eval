@@ -43,3 +43,31 @@ def test_fit_recovers():
     assert abs(np.mean(list(r.values())) - 1000) < 1e-6
     for k in true:
         assert abs(r[k] - true[k]) < 20
+
+
+def test_weighted_deck_draw():
+    salt = b"\x01" * 32
+    weights = [5, 3, 1, 1]
+    counts = [0] * 4
+    n = 20000
+    for k in range(n):
+        i = S.deck_index_weighted(salt, "t", "none", f"m{k}", "bot", weights)
+        counts[i] += 1
+    for c, w in zip(counts, weights):
+        assert abs(c / n - w / 10) < 0.015
+    # deterministic, and a separate stream from the v1 uniform draw
+    assert S.deck_index_weighted(salt, "t", "none", "m0", "bot", weights) == \
+        S.deck_index_weighted(salt, "t", "none", "m0", "bot", weights)
+
+
+def test_schedule_v1_unchanged_and_v2_weighted():
+    salt = b"\x02" * 32
+    bots = ["a", "b", "c"]
+    v1 = SC.build("r", salt, "none", bots, 4, matchups=3)
+    again = SC.build("r", salt, "none", bots, 4, matchups=3, weights=None)
+    assert [g.to_json() for g in v1] == [g.to_json() for g in again]
+    v2 = SC.build("r", salt, "none", bots, 4, matchups=200, weights=[1, 1, 1, 997])
+    share4 = sum(d == 4 for g in v2 for d in g.decks) / (2 * len(v2))
+    assert share4 > 0.97
+    for g0, g1 in zip(v2[::2], v2[1::2]):
+        assert g0.decks == g1.decks and g0.seats == g1.seats[::-1]

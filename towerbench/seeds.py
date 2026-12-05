@@ -11,16 +11,25 @@ Derivation (all strings UTF-8, HMAC-SHA256 keyed with the raw salt bytes):
 
     seed(matchup)      = int32 from HMAC(salt, "towerbench/v1/seed/{run}/{drand}/{matchup}")
     deck(matchup, bot) = uniform in [0, pool size) from HMAC(salt, "towerbench/v1/deck/{run}/{drand}/{matchup}/{bot}")
+    usage deck draw    = u uniform in [0, sum of weights) from HMAC(salt, "towerbench/v2/deck/{run}/{drand}/{matchup}/{bot}"),
+                         then the first deck i with weights[0] + ... + weights[i] > u
 
 ``drand`` is the round's randomness in hex ("none" when a run was made without a drand round).
 The uniform draw takes the first 8 bytes of the digest as an unsigned integer and rejects values in
 the incomplete top block (next counter appended to the message), so it is exactly uniform.
+
+Deck draws come in two versions; the run's manifest says which one it used. v1 draws every pool
+deck equally often (runs 1-4). v2 draws each deck in proportion to its integer weight, how often it
+was played in the replay set (``pool/deck_weights.json``), so the ladder's most played decks come
+up most often. With integer weights, the v2 draw is exact too.
 """
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import hmac
+import itertools
 import json
 import secrets
 import time
@@ -62,7 +71,18 @@ def uniform(salt: bytes, message: str, n: int) -> int:
 
 
 def deck_index(salt: bytes, run: str, drand: str, matchup: str, bot: str, pool_size: int) -> int:
+    """v1: every deck equally likely."""
     return uniform(salt, f"towerbench/v1/deck/{run}/{drand}/{matchup}/{bot}", pool_size)
+
+
+def deck_index_weighted(salt: bytes, run: str, drand: str, matchup: str, bot: str,
+                        weights: list[int]) -> int:
+    """v2: deck i with probability weights[i] / sum(weights). Weights are positive integers."""
+    if not weights or any(not isinstance(w, int) or w <= 0 for w in weights):
+        raise ValueError("deck weights must be positive integers")
+    cumulative = list(itertools.accumulate(weights))
+    u = uniform(salt, f"towerbench/v2/deck/{run}/{drand}/{matchup}/{bot}", cumulative[-1])
+    return bisect.bisect_right(cumulative, u)
 
 
 # -- drand ------------------------------------------------------------------------------------
