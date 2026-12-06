@@ -1,0 +1,340 @@
+{
+  "run": "run14-spec-fl-place",
+  "committed_utc": "2026-12-06T06:53:42Z",
+  "salt_sha256": "d928acae754070fa9990c30c6579523626a631797943a897f07c00f5b04ac57d",
+  "drand": {
+    "url": "https://api.drand.sh",
+    "chain_hash": "8990e7a9aaed2ffed73dbd7092123d6f289930540d7651336225dc172e51b2ce",
+    "public_key": "868f005eb8e6e4ca0a47c8a77ceaa5309a47978a7c71bc5cce96366b5d7a569937c529eeda66c7293784a9402801af31",
+    "period": 30,
+    "genesis_time": 1595431050,
+    "round": 6703637,
+    "round_time_utc": "2026-12-06T06:55:30Z"
+  },
+  "derivation": "towerbench/seeds.py v1 seeds, v2 usage-weighted deck draws (HMAC-SHA256 keyed with the salt)",
+  "engine": {
+    "repo": "https://github.com/voonhous/crforge",
+    "tag": "v16.635.13-range-16.635.10-16.635.13",
+    "commit": "1f4243c4aec474199ba83edc329b651686c350c6",
+    "game_data": "16.635.8",
+    "env": "crforge-env 0.1.0"
+  },
+  "rules": {
+    "decision_ticks": 5,
+    "card_level": 11,
+    "tower_level": 11,
+    "command_delay_ticks": 20,
+    "mask_version": 2,
+    "length": "180 s, then up to 120 s overtime (engine default)",
+    "matchups_per_pair": null,
+    "deck_draw": "each bot from the pool in proportion to the deck weights (how often each deck was played in the replay set), per matchup",
+    "deck_swap": "game 1 keeps the decks on their seats and swaps the bots; in a pair with a specialist entry (fixed deck), game 1 swaps the bots with their decks",
+    "decision_deadline_ms": 250.0,
+    "deadline_enforced": true,
+    "max_late_share": 0.05
+  },
+  "pool": {
+    "file": "pool/decks.json",
+    "sha256": "f2c2d05f18bf76191009775109b075a69fa60987c92738c4f4c5cae5c045a77d",
+    "size": 200,
+    "weights": {
+      "file": "pool/deck_weights.json",
+      "sha256": "da1ea334ca7093a677a2d2d7c5b0bc67f02234e3d9a1dfb82f032bd9db9b700a"
+    }
+  },
+  "bots": [
+    {
+      "id": "lily-ppo-20261202",
+      "name": "Lily PPO (2 Dec 2026)",
+      "public": {
+        "source": "github.com/ofthevalley/clash-ai (fork of github.com/ethan-mcgee/clash-ai, MIT)",
+        "file": "checkpoints/lily-ppo-20261202.pt",
+        "checkpoint_sha256": "ed67639c0e790ab676b34e1acda6e5bd4d2b0b0021ccd7a9e0acd9e61c0ceae6",
+        "decoding": "clash-ai NetPolicy defaults (sampled, temperature 1)"
+      }
+    },
+    {
+      "id": "lily-il-20261130",
+      "name": "Lily IL (30 Nov 2026)",
+      "public": {
+        "source": "github.com/ofthevalley/clash-ai (fork of github.com/ethan-mcgee/clash-ai, MIT)",
+        "file": "checkpoints/lily-il-20261130.pt",
+        "checkpoint_sha256": "fc31a2a8b96a1e83705ecee582e2a8eafe1632ffb19aa093ec8bb57689179398",
+        "decoding": "clash-ai NetPolicy defaults (sampled, temperature 1)"
+      }
+    },
+    {
+      "id": "crforge-scripted",
+      "name": "crforge ScriptedBot",
+      "public": {
+        "source": "github.com/voonhous/crforge python/crforge_env/scripted.py (Apache-2.0)",
+        "settings": "defaults"
+      }
+    },
+    {
+      "id": "firstlight-general",
+      "name": "FirstLight General (adapted)",
+      "public": {
+        "source": "github.com/Jaasssoooonnnnn/FirstLight_CR (Apache-2.0), General checkpoint, 16.635 vocabulary export",
+        "model_sha256": "1e0464cfc8f78776e1f480bc9535d266d4e7f34b7e5bc277f775a8d7fe9d9a53",
+        "adapter": "unpublished; may handicap the bot"
+      }
+    },
+    {
+      "id": "royalefish-b-general-12m-424k",
+      "name": "RoyaleFish B-general-12m-424k (adapted)",
+      "public": {
+        "source": "github.com/fabiospalla9-tech/RoyaleFish (Apache-2.0) models/B-general-12m-424k.pt",
+        "checkpoint_sha256": "83d550fdcf6aae2d08f0da4bfc93245a79120d69878e7ee55d997fa6159bb220",
+        "adapter": "unpublished; may handicap the bot"
+      }
+    },
+    {
+      "id": "firstlight-everlight",
+      "name": "FirstLight Everlight (adapted)",
+      "public": {
+        "source": "github.com/Jaasssoooonnnnn/FirstLight_CR (Apache-2.0), branch yes-delay, checkpoints/Everlight/v15-general-il100-kl5e-2-v80.pt, 16.635 vocabulary migration",
+        "checkpoint_sha256": "39e3a6e9929227aea0ad9841c5aa050ac10fa0061b8aa969708331a0f73adf12",
+        "model_sha256": "d906e131288f810b6409f6760b4b080dc66ba3ce42829ce89fe96db9d9e70965",
+        "adapter": "unpublished; may handicap the bot"
+      }
+    },
+    {
+      "id": "royalefish-b-general-v275",
+      "name": "RoyaleFish B-general-v275 (adapted)",
+      "public": {
+        "source": "github.com/fabiospalla9-tech/RoyaleFish (Apache-2.0) models/B-general-v275.pt",
+        "checkpoint_sha256": "fd756235ec2583f67672efd299091392713fbac4d506c6f3c8d5be6f55af781c",
+        "adapter": "unpublished; may handicap the bot"
+      }
+    },
+    {
+      "id": "crownzero-live",
+      "name": "CrownZero search, live mode, real-time cap (private port)",
+      "public": {
+        "source": "github.com/anishhchitnis/crownzero commit d07049d (NO LICENCE: private evaluation only, never published)",
+        "prior_sha256": "7a366ec156dad958b1b8e933c6bff26757040b6333ce3ae8f9bfb926822c8f8e",
+        "adapter": "private crforge port (adapters/crownzero): live-mode information, real-game search settings, search stopped at 220 ms per decision (TowerBench real-time rule), late decisions forfeited"
+      }
+    },
+    {
+      "id": "buttercup-e8",
+      "name": "Buttercup e8 (adapted)",
+      "public": {
+        "source": "huggingface.co/beeahk/buttercup-clash-royale-ai-model (Buttercup Attribution License; credit 'Buttercup by B)')",
+        "commit": "9f10574dbd96820d0ca9d1f86f1f77ccff410122",
+        "file": "buttercup-e8.pt",
+        "checkpoint_sha256": "59d9221f90a27f2e9ba860c8e954569c8e239b1f844aafd80478416a292de770",
+        "credit": "Buttercup by B)",
+        "decoding": "the model's own gate, then a legal hand card, then a legal tile, temperature 1; a decision every 10 ticks (500 ms, the checkpoint's cadence); bare model, without the author's live search and reflexes"
+      }
+    },
+    {
+      "id": "spec-buttercup-gskel",
+      "name": "Buttercup e8 (adapted), its main deck",
+      "public": {
+        "source": "huggingface.co/beeahk/buttercup-clash-royale-ai-model (Buttercup Attribution License; credit 'Buttercup by B)')",
+        "commit": "9f10574dbd96820d0ca9d1f86f1f77ccff410122",
+        "file": "buttercup-e8.pt",
+        "checkpoint_sha256": "59d9221f90a27f2e9ba860c8e954569c8e239b1f844aafd80478416a292de770",
+        "credit": "Buttercup by B)",
+        "decoding": "the model's own gate, then a legal hand card, then a legal tile, temperature 1; a decision every 10 ticks (500 ms, the checkpoint's cadence); bare model, without the author's live search and reflexes"
+      }
+    },
+    {
+      "id": "spec-buttercup-hog26",
+      "name": "Buttercup e8 (adapted), Hog 2.6",
+      "public": {
+        "source": "huggingface.co/beeahk/buttercup-clash-royale-ai-model (Buttercup Attribution License; credit 'Buttercup by B)')",
+        "commit": "9f10574dbd96820d0ca9d1f86f1f77ccff410122",
+        "file": "buttercup-e8.pt",
+        "checkpoint_sha256": "59d9221f90a27f2e9ba860c8e954569c8e239b1f844aafd80478416a292de770",
+        "credit": "Buttercup by B)",
+        "decoding": "the model's own gate, then a legal hand card, then a legal tile, temperature 1; a decision every 10 ticks (500 ms, the checkpoint's cadence); bare model, without the author's live search and reflexes"
+      }
+    },
+    {
+      "id": "spec-rf-hog26-v1881",
+      "name": "RoyaleFish A-hog26 v1881, Hog 2.6 (adapted)",
+      "public": {
+        "source": "github.com/fabiospalla9-tech/RoyaleFish (Apache-2.0) commit 706c5c9 models/A-hog26-v1881.pt",
+        "file": "models/A-hog26-v1881.pt",
+        "checkpoint_sha256": "3f1ddb5d1947a1d290f8cf418e0d6a38daa9bc1f8d669d529ed17f1d9eeb94bc",
+        "deck": "pool deck 3: Evo Cannon, Evo Skeletons, Hero Musketeer, Hog Rider, Ice Golem, Ice Spirit, Fireball, The Log; Tower Princess",
+        "decoding": "RoyaleFish's own play path (ever_server: load_policy_v4 + sample_for_ppo_rollout) at the checkpoint's temperatures: gate 0.2, action 0.5, continue 1.0; delay policy sample (checkpoint default); asked every 5-tick decision; first play of the decoded sequence",
+        "adapter": "unpublished; may handicap the bot"
+      }
+    },
+    {
+      "id": "spec-rf-mgiant-v3634",
+      "name": "RoyaleFish H-minion-giant-28-lightning v3634, Minion Giant 2.8 Lightning (adapted)",
+      "public": {
+        "source": "github.com/fabiospalla9-tech/RoyaleFish (Apache-2.0) commit 706c5c9 models/H-minion-giant-28-lightning-v3634.pt",
+        "file": "models/H-minion-giant-28-lightning-v3634.pt",
+        "checkpoint_sha256": "3051f84c9159094472ede45688b642f1222be2c8c6855e1694d2475ec72e30e7",
+        "deck": "pool deck 9: Evo Bats, Evo Cannon, Hero Ice Wizard, Barbarian Barrel, Knight, Lightning, Minion Giant, Skeletons; Tower Princess",
+        "decoding": "RoyaleFish's own runner rules (league_common._act sampling at temperature 1, tau 0.3439 from the checkpoint): decides every 10 ticks when rl_env.Battle.can_play holds, X rule; encoder command-delay constant 30 ticks (its 1.5 s training delay)",
+        "adapter": "unpublished; may handicap the bot"
+      }
+    },
+    {
+      "id": "spec-crrl-graveyard",
+      "name": "cr-rl-public PPO 724M (Graveyard)",
+      "public": {
+        "source": "github.com/Superbaaaaber/cr-rl-public @ 1e48faccf10f1465d4a88dd018959aafec7eeb0a (MIT, code and weights), release weights-2026-10-31",
+        "file": "ppo_step724051358.pt",
+        "checkpoint_sha256": "eb93bd3b44cefc18a059682aff80e82b435087bab05e46120e83e60eed90fef5",
+        "deck": "Evo Baby Dragon, Evo Knight, Hero Tombstone, Ice Wizard, Graveyard, Poison, Tornado, Barbarian Barrel; Tower Princess (cr_ai/configs/deck_graveyard.yaml)",
+        "decoding": "as the author's eval (cr_ai/eval/arena.py Policy, stateful, temperature 1.0): every 5 ticks, LSTM state carried through the game; card head sampled from policy_logits (no-op logit adjustment) at temperature 1, then the placement head on the sampled card sampled at temperature 1 over the legal tiles"
+      }
+    },
+    {
+      "id": "spec-fl-hog26-s2",
+      "name": "FirstLight Hog 2.6 specialist 2 (adapted)",
+      "public": {
+        "source": "github.com/Jaasssoooonnnnn/FirstLight_CR (Apache-2.0), commit 4c82496, Hog 2.6 specialist 2, 16.635 vocabulary migration (weights unchanged)",
+        "file": "checkpoints/2_6hog_expert/hog26-specialist2.pt",
+        "checkpoint_sha256": "dcd4f272f7c2277c32a6008a489d2995bf4d507a80053ac04140673d43976186",
+        "model_sha256": "5627e48c403aa5405370cf74721e3ea8aeb7b1b97a860269abf92f0caa9a0a01",
+        "decoding": "FirstLight V4 decoder, deterministic (argmax, as the author's evaluate.py without --sample); first play of the decoded sequence; first decision at tick 90",
+        "adapter": "unpublished; may handicap the bot"
+      }
+    }
+  ],
+  "pairs": [
+    [
+      "buttercup-e8",
+      "spec-fl-hog26-s2"
+    ],
+    [
+      "crforge-scripted",
+      "spec-fl-hog26-s2"
+    ],
+    [
+      "crownzero-live",
+      "spec-fl-hog26-s2"
+    ],
+    [
+      "firstlight-everlight",
+      "spec-fl-hog26-s2"
+    ],
+    [
+      "firstlight-general",
+      "spec-fl-hog26-s2"
+    ],
+    [
+      "lily-il-20261130",
+      "spec-fl-hog26-s2"
+    ],
+    [
+      "lily-ppo-20261202",
+      "spec-fl-hog26-s2"
+    ],
+    [
+      "royalefish-b-general-12m-424k",
+      "spec-fl-hog26-s2"
+    ],
+    [
+      "royalefish-b-general-v275",
+      "spec-fl-hog26-s2"
+    ]
+  ],
+  "plan": [
+    [
+      "buttercup-e8",
+      "spec-fl-hog26-s2",
+      11
+    ],
+    [
+      "crforge-scripted",
+      "spec-fl-hog26-s2",
+      4
+    ],
+    [
+      "crownzero-live",
+      "spec-fl-hog26-s2",
+      11
+    ],
+    [
+      "firstlight-everlight",
+      "spec-fl-hog26-s2",
+      5
+    ],
+    [
+      "firstlight-general",
+      "spec-fl-hog26-s2",
+      9
+    ],
+    [
+      "lily-il-20261130",
+      "spec-fl-hog26-s2",
+      11
+    ],
+    [
+      "lily-ppo-20261202",
+      "spec-fl-hog26-s2",
+      7
+    ],
+    [
+      "royalefish-b-general-12m-424k",
+      "spec-fl-hog26-s2",
+      9
+    ],
+    [
+      "royalefish-b-general-v275",
+      "spec-fl-hog26-s2",
+      6
+    ]
+  ],
+  "fixed_decks": {
+    "spec-fl-hog26-s2": "hog-2.6"
+  },
+  "specialist_decks": {
+    "file": "pool/specialist_decks.json",
+    "decks": {
+      "hog-2.6": {
+        "archetype": "Hog",
+        "subarchetype": "Hog 2.6",
+        "source": "the standard Hog 2.6 list, as pool deck 3",
+        "pool_deck": 3,
+        "cards": [
+          "Cannon (Evo)",
+          "Skeletons (Evo)",
+          "Musketeer (Hero)",
+          "Fireball",
+          "Hog Rider",
+          "Ice Golem",
+          "Ice Spirit",
+          "The Log"
+        ],
+        "tower": "Tower Princess",
+        "crforge": {
+          "cards": [
+            "Cannon",
+            "Skeletons",
+            "Musketeer",
+            "Fireball",
+            "HogRider",
+            "IceGolemite",
+            "IceSpirits",
+            "Log"
+          ],
+          "forms": [
+            "evo",
+            "evo",
+            "hero",
+            "normal",
+            "normal",
+            "normal",
+            "normal",
+            "normal"
+          ],
+          "tower": "King_PrincessTowers"
+        }
+      }
+    }
+  },
+  "after_runs": [],
+  "replaces": null,
+  "code_commit": null
+}

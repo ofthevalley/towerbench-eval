@@ -1,0 +1,67 @@
+{
+  "model": "Bradley-Terry, maximum likelihood over all games; weak prior N(mean, 400^2) on every rating; pair cap: a pair with n games counts as min(n, 200) games; each entry fitted against the frozen ratings, which do not move",
+  "frozen": {
+    "file": "board-20261206/ratings.json",
+    "sha256": "74bf2316a09077bb2dda836a96792e0789ac4688b777865b7420552261f1d989",
+    "ratings": {
+      "firstlight-everlight": 1212.5,
+      "royalefish-b-general-v275": 1207.1,
+      "lily-ppo-20261202": 1145.3,
+      "royalefish-b-general-12m-424k": 1076.9,
+      "firstlight-general": 1075.8,
+      "lily-il-20261130": 1000.0,
+      "crownzero-live": 769.6,
+      "buttercup-e8": 750.5,
+      "crforge-scripted": 470.2
+    }
+  },
+  "runs": [
+    "spec-buttercup-sweep",
+    "spec-buttercup-place",
+    "spec-rf-sweep",
+    "spec-crrl-sweep",
+    "spec-fl-sweep",
+    "spec-crrl-place",
+    "spec-rf-place",
+    "spec-fl-place"
+  ],
+  "fitted_utc": "2026-12-06T08:58:15Z",
+  "ratings": {
+    "spec-crrl-graveyard": 1417.1,
+    "spec-rf-mgiant-v3634": 1270.0,
+    "spec-rf-hog26-v1881": 987.3,
+    "spec-fl-hog26-s2": 908.6,
+    "spec-buttercup-gskel": 903.8,
+    "spec-buttercup-hog26": 453.7
+  },
+  "bootstrap_95": {
+    "iters": 1000,
+    "note": "matchups resampled within each pair; the frozen ratings held fixed",
+    "ci": {
+      "spec-buttercup-gskel": [
+        850.9,
+        956.2
+      ],
+      "spec-buttercup-hog26": [
+        366.3,
+        535.6
+      ],
+      "spec-crrl-graveyard": [
+        1357.3,
+        1486.7
+      ],
+      "spec-fl-hog26-s2": [
+        854.5,
+        962.9
+      ],
+      "spec-rf-hog26-v1881": [
+        936.9,
+        1043.2
+      ],
+      "spec-rf-mgiant-v3634": [
+        1212.5,
+        1326.1
+      ]
+    }
+  }
+}

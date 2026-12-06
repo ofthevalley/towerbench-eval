@@ -1,0 +1,404 @@
+[
+  {
+    "bot": "spec-crrl-graveyard",
+    "rating": 1417.1,
+    "games": 200,
+    "wins": 170,
+    "draws": 0,
+    "losses": 30,
+    "no_result": 0,
+    "crowns_for": 207,
+    "crowns_against": 45,
+    "score": 0.85,
+    "decisions_timed": 172502,
+    "late": 0,
+    "late_share": 0.0,
+    "latency_ms_mean": 24.51,
+    "latency_ms_max": 224.24,
+    "over_late_limit": false,
+    "provisional": false,
+    "name": "cr-rl-public PPO 724M (Graveyard)",
+    "ci_95": [
+      1357.3,
+      1486.7
+    ],
+    "deck_name": "splashyard-poison-tornado",
+    "archetype": "Graveyard",
+    "subarchetype": "Splashyard",
+    "deck": {
+      "archetype": "Graveyard",
+      "subarchetype": "Splashyard",
+      "pool_deck": null,
+      "source": "cr-rl-public main deck, cr_ai/configs/deck_graveyard.yaml (graveyard_poison) at commit 1e48facc; also the checkpoint cfg paths.deck. Not in eval/pool/decks.json (closest: 29, 109, 177, which differ in forms). Tower troop: the config's engine.tower_troop 'tower-princess'.",
+      "cards": [
+        "Baby Dragon (Evo)",
+        "Knight (Evo)",
+        "Tombstone (Hero)",
+        "Ice Wizard",
+        "Graveyard",
+        "Poison",
+        "Tornado",
+        "Barbarian Barrel"
+      ],
+      "tower": "Tower Princess",
+      "crforge": {
+        "cards": [
+          "BabyDragon",
+          "Knight",
+          "Tombstone",
+          "IceWizard",
+          "Graveyard",
+          "Poison",
+          "Tornado",
+          "BarbLog"
+        ],
+        "forms": [
+          "evo",
+          "evo",
+          "hero",
+          "normal",
+          "normal",
+          "normal",
+          "normal",
+          "normal"
+        ],
+        "tower": "King_PrincessTowers"
+      }
+    }
+  },
+  {
+    "bot": "spec-rf-mgiant-v3634",
+    "rating": 1270.0,
+    "games": 200,
+    "wins": 146,
+    "draws": 0,
+    "losses": 54,
+    "no_result": 0,
+    "crowns_for": 166,
+    "crowns_against": 69,
+    "score": 0.73,
+    "decisions_timed": 172265,
+    "late": 1,
+    "late_share": 1e-05,
+    "latency_ms_mean": 7.21,
+    "latency_ms_max": 351.21,
+    "over_late_limit": false,
+    "provisional": false,
+    "name": "RoyaleFish H-minion-giant-28-lightning v3634, Minion Giant 2.8 Lightning (adapted)",
+    "ci_95": [
+      1212.5,
+      1326.1
+    ],
+    "deck_name": "minion-giant-bats-lightning",
+    "archetype": "Minion Giant",
+    "subarchetype": null,
+    "deck": {
+      "archetype": "Minion Giant",
+      "subarchetype": null,
+      "source": "RoyaleFish H-minion-giant specialist deck, as pool deck 9",
+      "pool_deck": 9,
+      "cards": [
+        "Bats (Evo)",
+        "Cannon (Evo)",
+        "Ice Wizard (Hero)",
+        "Barbarian Barrel",
+        "Knight",
+        "Lightning",
+        "Minion Giant",
+        "Skeletons"
+      ],
+      "tower": "Tower Princess",
+      "crforge": {
+        "cards": [
+          "Bats",
+          "Cannon",
+          "IceWizard",
+          "BarbLog",
+          "Knight",
+          "Lightning",
+          "MinionGiant",
+          "Skeletons"
+        ],
+        "forms": [
+          "evo",
+          "evo",
+          "hero",
+          "normal",
+          "normal",
+          "normal",
+          "normal",
+          "normal"
+        ],
+        "tower": "King_PrincessTowers"
+      }
+    }
+  },
+  {
+    "bot": "spec-rf-hog26-v1881",
+    "rating": 987.3,
+    "games": 200,
+    "wins": 92,
+    "draws": 0,
+    "losses": 108,
+    "no_result": 0,
+    "crowns_for": 103,
+    "crowns_against": 119,
+    "score": 0.46,
+    "decisions_timed": 212441,
+    "late": 126,
+    "late_share": 0.00059,
+    "latency_ms_mean": 41.92,
+    "latency_ms_max": 568.44,
+    "over_late_limit": false,
+    "provisional": false,
+    "name": "RoyaleFish A-hog26 v1881, Hog 2.6 (adapted)",
+    "ci_95": [
+      936.9,
+      1043.2
+    ],
+    "deck_name": "hog-2.6",
+    "archetype": "Hog",
+    "subarchetype": "Hog 2.6",
+    "deck": {
+      "archetype": "Hog",
+      "subarchetype": "Hog 2.6",
+      "source": "the standard Hog 2.6 list, as pool deck 3",
+      "pool_deck": 3,
+      "cards": [
+        "Cannon (Evo)",
+        "Skeletons (Evo)",
+        "Musketeer (Hero)",
+        "Fireball",
+        "Hog Rider",
+        "Ice Golem",
+        "Ice Spirit",
+        "The Log"
+      ],
+      "tower": "Tower Princess",
+      "crforge": {
+        "cards": [
+          "Cannon",
+          "Skeletons",
+          "Musketeer",
+          "Fireball",
+          "HogRider",
+          "IceGolemite",
+          "IceSpirits",
+          "Log"
+        ],
+        "forms": [
+          "evo",
+          "evo",
+          "hero",
+          "normal",
+          "normal",
+          "normal",
+          "normal",
+          "normal"
+        ],
+        "tower": "King_PrincessTowers"
+      }
+    }
+  },
+  {
+    "bot": "spec-fl-hog26-s2",
+    "rating": 908.6,
+    "games": 200,
+    "wins": 85,
+    "draws": 0,
+    "losses": 115,
+    "no_result": 0,
+    "crowns_for": 107,
+    "crowns_against": 146,
+    "score": 0.425,
+    "decisions_timed": 184306,
+    "late": 174,
+    "late_share": 0.00094,
+    "latency_ms_mean": 92.2,
+    "latency_ms_max": 541.64,
+    "over_late_limit": false,
+    "provisional": false,
+    "name": "FirstLight Hog 2.6 specialist 2 (adapted)",
+    "ci_95": [
+      854.5,
+      962.9
+    ],
+    "deck_name": "hog-2.6",
+    "archetype": "Hog",
+    "subarchetype": "Hog 2.6",
+    "deck": {
+      "archetype": "Hog",
+      "subarchetype": "Hog 2.6",
+      "source": "the standard Hog 2.6 list, as pool deck 3",
+      "pool_deck": 3,
+      "cards": [
+        "Cannon (Evo)",
+        "Skeletons (Evo)",
+        "Musketeer (Hero)",
+        "Fireball",
+        "Hog Rider",
+        "Ice Golem",
+        "Ice Spirit",
+        "The Log"
+      ],
+      "tower": "Tower Princess",
+      "crforge": {
+        "cards": [
+          "Cannon",
+          "Skeletons",
+          "Musketeer",
+          "Fireball",
+          "HogRider",
+          "IceGolemite",
+          "IceSpirits",
+          "Log"
+        ],
+        "forms": [
+          "evo",
+          "evo",
+          "hero",
+          "normal",
+          "normal",
+          "normal",
+          "normal",
+          "normal"
+        ],
+        "tower": "King_PrincessTowers"
+      }
+    }
+  },
+  {
+    "bot": "spec-buttercup-gskel",
+    "rating": 903.8,
+    "games": 200,
+    "wins": 84,
+    "draws": 0,
+    "losses": 116,
+    "no_result": 0,
+    "crowns_for": 206,
+    "crowns_against": 246,
+    "score": 0.42,
+    "decisions_timed": 153070,
+    "late": 0,
+    "late_share": 0.0,
+    "latency_ms_mean": 7.72,
+    "latency_ms_max": 179.72,
+    "over_late_limit": false,
+    "provisional": false,
+    "name": "Buttercup e8 (adapted), its main deck",
+    "ci_95": [
+      850.9,
+      956.2
+    ],
+    "deck_name": "giant-skeleton-ram-witch",
+    "archetype": "Giant Skeleton",
+    "subarchetype": "Ram Giant Skeleton",
+    "deck": {
+      "archetype": "Giant Skeleton",
+      "subarchetype": "Ram Giant Skeleton",
+      "source": "Buttercup's main deck (its Hugging Face listing), as pool deck 115",
+      "pool_deck": 115,
+      "cards": [
+        "Battle Ram (Evo)",
+        "Elite Barbarians (Evo)",
+        "Wizard (Hero)",
+        "Barbarian Barrel",
+        "Giant Skeleton",
+        "Mother Witch",
+        "Vines",
+        "Zappies"
+      ],
+      "tower": "Tower Princess",
+      "crforge": {
+        "cards": [
+          "BattleRam",
+          "AngryBarbarians",
+          "Wizard",
+          "BarbLog",
+          "GiantSkeleton",
+          "WitchMother",
+          "Vines",
+          "MiniSparkys"
+        ],
+        "forms": [
+          "evo",
+          "evo",
+          "hero",
+          "normal",
+          "normal",
+          "normal",
+          "normal",
+          "normal"
+        ],
+        "tower": "King_PrincessTowers"
+      }
+    }
+  },
+  {
+    "bot": "spec-buttercup-hog26",
+    "rating": 453.7,
+    "games": 200,
+    "wins": 36,
+    "draws": 0,
+    "losses": 164,
+    "no_result": 0,
+    "crowns_for": 79,
+    "crowns_against": 336,
+    "score": 0.18,
+    "decisions_timed": 143675,
+    "late": 1,
+    "late_share": 1e-05,
+    "latency_ms_mean": 9.33,
+    "latency_ms_max": 339.27,
+    "over_late_limit": false,
+    "provisional": false,
+    "name": "Buttercup e8 (adapted), Hog 2.6",
+    "ci_95": [
+      366.3,
+      535.6
+    ],
+    "deck_name": "hog-2.6",
+    "archetype": "Hog",
+    "subarchetype": "Hog 2.6",
+    "deck": {
+      "archetype": "Hog",
+      "subarchetype": "Hog 2.6",
+      "source": "the standard Hog 2.6 list, as pool deck 3",
+      "pool_deck": 3,
+      "cards": [
+        "Cannon (Evo)",
+        "Skeletons (Evo)",
+        "Musketeer (Hero)",
+        "Fireball",
+        "Hog Rider",
+        "Ice Golem",
+        "Ice Spirit",
+        "The Log"
+      ],
+      "tower": "Tower Princess",
+      "crforge": {
+        "cards": [
+          "Cannon",
+          "Skeletons",
+          "Musketeer",
+          "Fireball",
+          "HogRider",
+          "IceGolemite",
+          "IceSpirits",
+          "Log"
+        ],
+        "forms": [
+          "evo",
+          "evo",
+          "hero",
+          "normal",
+          "normal",
+          "normal",
+          "normal",
+          "normal"
+        ],
+        "tower": "King_PrincessTowers"
+      }
+    }
+  }
+]
