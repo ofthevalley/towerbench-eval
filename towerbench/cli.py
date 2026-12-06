@@ -433,10 +433,10 @@ def cmd_rate_specialists(a):
             sys.exit(f"{Path(d).name}: {err}")
         for k, v in (m.get("fixed_decks") or {}).items():
             if not isinstance(v, str):  # runs before 6 Dec 2026 named a pool deck by its id
-                names = by_pool.get(int(v), [])
-                if len(names) != 1:
-                    sys.exit(f"{k}: pool deck {v} matches {len(names)} specialist decks")
-                v = names[0]
+                match = by_pool.get(int(v), [])
+                if len(match) != 1:
+                    sys.exit(f"{k}: pool deck {v} matches {len(match)} specialist decks")
+                v = match[0]
             if fixed.get(k, v) != v:
                 sys.exit(f"{k} played two decks: {fixed[k]}, {v}")
             fixed[k] = v
