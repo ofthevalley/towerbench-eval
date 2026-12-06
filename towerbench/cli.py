@@ -162,7 +162,9 @@ def cmd_commit(a):
         "pairs": [list(p) for p in pairs],
         **({"plan": plan} if plan is not None else {}),
         **({"fixed_decks": fixed} if fixed else {}),
-        **({"entry_decks": {"file": "pool/entry_decks.json", "sha256": _sha256_file(a.entry_decks)}}
+        **({"entry_decks": {"file": "pool/entry_decks.json",
+                            "decks": [d for d in SC.load_decks(a.pool, a.entry_decks)[pool_size:]
+                                      if d["id"] in set(fixed.values())]}}
            if fixed and any(d > pool_size for d in fixed.values()) else {}),
         "after_runs": [Path(d).name for d in (a.after or [])],
         "replaces": replaces,
@@ -194,13 +196,27 @@ def _derive(m: dict, salt: bytes, drand: str, pool_size: int, weights) -> list:
     return [g for g in games if list(g.pair) in m["pairs"]]
 
 
-def _decks(m: dict, pool_path, entry_path) -> list[dict]:
-    """The decks a run plays: the pool, plus the entry decks when the run committed them."""
+def _entry_check(m: dict, entry_path) -> str | None:
+    """None when every entry deck the run committed (in its manifest) is unchanged in the entry
+    decks file (the file may have gained decks since), else what differs."""
     committed = m.get("entry_decks")
     if committed is None:
+        return None
+    data = json.loads(Path(entry_path).read_text(encoding="utf-8"))
+    have = {d["id"]: d for d in (data["decks"] if isinstance(data, dict) else data)}
+    for d in committed["decks"]:
+        if have.get(d["id"]) != d:
+            return f"entry deck {d['id']} differs from the committed one"
+    return None
+
+
+def _decks(m: dict, pool_path, entry_path) -> list[dict]:
+    """The decks a run plays: the pool, plus the entry decks when the run committed them."""
+    if m.get("entry_decks") is None:
         return SC.load_pool(pool_path)
-    if _sha256_file(entry_path) != committed["sha256"]:
-        sys.exit("entry decks file differs from the committed one")
+    err = _entry_check(m, entry_path)
+    if err:
+        sys.exit(err)
     return SC.load_decks(pool_path, entry_path)
 
 
@@ -482,8 +498,10 @@ def _check_schedule(run_dir: Path, salt: bytes, pool_path, weights_path=None,
     weights, err = _run_weights(m, weights_path, len(pool))
     if err:
         return False, err
-    if "entry_decks" in m and (entry_path is None or _sha256_file(entry_path) != m["entry_decks"]["sha256"]):
-        return False, "entry decks file differs from the committed one"
+    if "entry_decks" in m:
+        err = "no entry decks file given" if entry_path is None else _entry_check(m, entry_path)
+        if err:
+            return False, err
     want = {g.game: g.to_json() for g in _derive(m, salt, drand, len(pool), weights)}
     sched = {d["game"]: d for d in _read_jsonl(run_dir / "schedule.jsonl")}
     if sched != want:
