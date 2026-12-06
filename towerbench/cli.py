@@ -360,10 +360,19 @@ def _model_text(prior_sd, pair_cap) -> str:
     return t
 
 
+def _names(names: dict, path) -> dict:
+    """Display names from the runs' manifests, overridden by ``--names`` (a JSON map of bot id to
+    name), so a renamed bot shows its current name without touching committed manifests."""
+    if path:
+        names = {**names, **json.loads(Path(path).read_text(encoding="utf-8"))}
+    return names
+
+
 def cmd_rate(a):
     from . import rating as RT
 
     records, names, replaced, drop = _load_records(a.runs)
+    names = _names(names, a.names)
     if replaced:
         print(f"{replaced} games left out: replaced by a later run ({json.dumps({k: sorted(v) for k, v in drop.items()})})")
     anchor = None if a.anchor == "none" else a.anchor
@@ -420,6 +429,7 @@ def cmd_rate_specialists(a):
     frozen_doc = json.loads(Path(a.frozen).read_text(encoding="utf-8"))
     frozen = {k: float(v) for k, v in frozen_doc["ratings"].items()}
     records, names, replaced, _ = _load_records(a.runs)
+    names = _names(names, a.names)
     spec = SC.load_specialist_decks(a.specialist_decks, SC.load_pool(a.pool))
     by_pool = {}
     for k, d in spec.items():
@@ -445,8 +455,11 @@ def cmd_rate_specialists(a):
     ratings = RT.fit_fixed(RT.outcomes(records), frozen, entries, prior_sd=prior_sd, pair_cap=pair_cap)
     mine = [r for r in records if set(r["seats"]) & set(entries)]
     rows = RT.summary(mine, ratings)
+    ci = (RT.bootstrap_fixed(mine, frozen, entries, a.bootstrap, prior_sd=prior_sd, pair_cap=pair_cap)
+          if a.bootstrap else {})
     for r in rows:
         r["name"] = names.get(r["bot"], r["bot"])
+        r["ci_95"] = ci.get(r["bot"])
         dk = spec[fixed[r["bot"]]]
         r["deck_name"] = fixed[r["bot"]]
         r["archetype"] = dk["archetype"]
@@ -456,9 +469,12 @@ def cmd_rate_specialists(a):
     out.mkdir(parents=True, exist_ok=True)
     _write_json(out / "specialist_ratings.json", {
         "model": _model_text(prior_sd, pair_cap) + "; each entry fitted against the frozen ratings, which do not move",
-        "frozen": {"file": str(a.frozen), "sha256": _sha256_file(a.frozen), "ratings": frozen},
+        "frozen": {"file": f"{Path(a.frozen).parent.name}/{Path(a.frozen).name}",
+                   "sha256": _sha256_file(a.frozen), "ratings": frozen},
         "runs": [Path(d).name for d in a.runs], "fitted_utc": _now(),
-        "ratings": {r["bot"]: r["rating"] for r in rows}})
+        "ratings": {r["bot"]: r["rating"] for r in rows},
+        **({"bootstrap_95": {"iters": a.bootstrap, "note": "matchups resampled within each pair; the "
+                             "frozen ratings held fixed", "ci": ci}} if ci else {})})
     _write_json(out / "specialist_summary.json", rows)
     lines = _summary_lines(rows, deck_col=True)
     (out / "specialist_summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -633,6 +649,7 @@ def main(argv=None):
     c.add_argument("--anchor-rating", type=float, default=R.ANCHOR_RATING)
     c.add_argument("--prior-sd", default=str(R.PRIOR_SD), help='prior sd in Elo, or "none" (runs 1-4 fit)')
     c.add_argument("--pair-cap", default=str(R.PAIR_CAP), help='games per pair counted at most, or "none"')
+    c.add_argument("--names", help="JSON map of bot id to display name, over the manifests' names")
     c.set_defaults(fn=cmd_rate)
 
     c = sub.add_parser("rate-specialists")
@@ -643,6 +660,8 @@ def main(argv=None):
     c.add_argument("--specialist-decks", default=spec_default)
     c.add_argument("--prior-sd", default=str(R.PRIOR_SD))
     c.add_argument("--pair-cap", default=str(R.PAIR_CAP))
+    c.add_argument("--bootstrap", type=int, default=0, help="resamples for 95%% intervals (0: none)")
+    c.add_argument("--names", help="JSON map of bot id to display name, over the manifests' names")
     c.set_defaults(fn=cmd_rate_specialists)
 
     c = sub.add_parser("allocate")

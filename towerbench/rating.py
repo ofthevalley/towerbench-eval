@@ -239,3 +239,28 @@ def bootstrap(records: list[dict], iters: int = 1000, seed: int = 0, anchor: str
             samples[bot].append(x)
     return {bot: [round(float(np.percentile(x, 2.5)), 1), round(float(np.percentile(x, 97.5)), 1)]
             for bot, x in samples.items()}
+
+
+def bootstrap_fixed(records: list[dict], frozen: dict[str, float], entries: list[str], iters: int = 1000,
+                    seed: int = 0, prior_sd: float | None = PRIOR_SD,
+                    pair_cap: float | None = PAIR_CAP) -> dict[str, list[float]]:
+    """95% percentile intervals of specialist entries fitted against frozen ratings (``fit_fixed``),
+    resampling matchups (both games together) within each pair. The frozen ratings are held fixed, so
+    the interval covers the entry's own games only, not the uncertainty of the generalist board."""
+    by_pair: dict[tuple, dict[str, list[dict]]] = defaultdict(lambda: defaultdict(list))
+    for r in records:
+        if set(r["seats"]) & set(entries):
+            by_pair[tuple(sorted(r["seats"]))][r["matchup"]].append(r)
+    rng = np.random.default_rng(seed)
+    samples = defaultdict(list)
+    for _ in range(iters):
+        recs = []
+        for matchups in by_pair.values():
+            keys = list(matchups)
+            for k in rng.integers(0, len(keys), len(keys)):
+                recs.extend(matchups[keys[k]])
+        r = fit_fixed(outcomes(recs), frozen, entries, prior_sd=prior_sd, pair_cap=pair_cap)
+        for bot in entries:
+            samples[bot].append(r[bot])
+    return {bot: [round(float(np.percentile(x, 2.5)), 1), round(float(np.percentile(x, 97.5)), 1)]
+            for bot, x in samples.items()}
