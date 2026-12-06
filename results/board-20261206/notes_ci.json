@@ -1,0 +1,348 @@
+{
+  "bootstrap_95": {
+    "buttercup-e8": [
+      679.9,
+      815.7
+    ],
+    "crforge-scripted": [
+      395.9,
+      531.4
+    ],
+    "crownzero-live": [
+      724.4,
+      811.8
+    ],
+    "firstlight-everlight": [
+      1179.2,
+      1247.1
+    ],
+    "firstlight-general": [
+      1040.4,
+      1109.1
+    ],
+    "lily-il-20261130": [
+      1000.0,
+      1000.0
+    ],
+    "lily-ppo-20261202": [
+      1106.5,
+      1180.7
+    ],
+    "royalefish-b-general-12m-424k": [
+      1041.9,
+      1110.7
+    ],
+    "royalefish-b-general-v275": [
+      1171.6,
+      1245.1
+    ]
+  },
+  "head_to_head": {
+    "crforge-scripted": {
+      "firstlight-general": [
+        3.0,
+        100
+      ],
+      "lily-il-20261130": [
+        7.0,
+        100
+      ],
+      "lily-ppo-20261202": [
+        0.0,
+        100
+      ],
+      "royalefish-b-general-12m-424k": [
+        1.0,
+        100
+      ],
+      "royalefish-b-general-v275": [
+        0.0,
+        100
+      ],
+      "firstlight-everlight": [
+        2.5,
+        100
+      ],
+      "crownzero-live": [
+        14.0,
+        100
+      ],
+      "buttercup-e8": [
+        6.0,
+        22
+      ]
+    },
+    "firstlight-general": {
+      "crforge-scripted": [
+        97.0,
+        100
+      ],
+      "lily-il-20261130": [
+        49.0,
+        100
+      ],
+      "lily-ppo-20261202": [
+        30.0,
+        100
+      ],
+      "royalefish-b-general-12m-424k": [
+        38.0,
+        100
+      ],
+      "royalefish-b-general-v275": [
+        22.0,
+        100
+      ],
+      "firstlight-everlight": [
+        89.0,
+        100
+      ],
+      "crownzero-live": [
+        77.0,
+        100
+      ],
+      "buttercup-e8": [
+        17.0,
+        26
+      ]
+    },
+    "lily-il-20261130": {
+      "crforge-scripted": [
+        93.0,
+        100
+      ],
+      "firstlight-general": [
+        51.0,
+        100
+      ],
+      "lily-ppo-20261202": [
+        30.0,
+        100
+      ],
+      "royalefish-b-general-12m-424k": [
+        40.0,
+        100
+      ],
+      "royalefish-b-general-v275": [
+        24.0,
+        100
+      ],
+      "firstlight-everlight": [
+        10.0,
+        100
+      ],
+      "crownzero-live": [
+        81.0,
+        100
+      ],
+      "buttercup-e8": [
+        26.0,
+        32
+      ]
+    },
+    "lily-ppo-20261202": {
+      "crforge-scripted": [
+        100.0,
+        100
+      ],
+      "firstlight-general": [
+        70.0,
+        100
+      ],
+      "lily-il-20261130": [
+        70.0,
+        100
+      ],
+      "royalefish-b-general-12m-424k": [
+        59.0,
+        100
+      ],
+      "royalefish-b-general-v275": [
+        39.0,
+        100
+      ],
+      "firstlight-everlight": [
+        26.0,
+        100
+      ],
+      "crownzero-live": [
+        93.0,
+        100
+      ],
+      "buttercup-e8": [
+        20.0,
+        20
+      ]
+    },
+    "royalefish-b-general-12m-424k": {
+      "crforge-scripted": [
+        99.0,
+        100
+      ],
+      "firstlight-general": [
+        62.0,
+        100
+      ],
+      "lily-il-20261130": [
+        60.0,
+        100
+      ],
+      "lily-ppo-20261202": [
+        41.0,
+        100
+      ],
+      "royalefish-b-general-v275": [
+        30.0,
+        100
+      ],
+      "firstlight-everlight": [
+        20.0,
+        100
+      ],
+      "crownzero-live": [
+        84.0,
+        100
+      ],
+      "buttercup-e8": [
+        24.0,
+        26
+      ]
+    },
+    "royalefish-b-general-v275": {
+      "crforge-scripted": [
+        100.0,
+        100
+      ],
+      "firstlight-general": [
+        78.0,
+        100
+      ],
+      "lily-il-20261130": [
+        76.0,
+        100
+      ],
+      "lily-ppo-20261202": [
+        61.0,
+        100
+      ],
+      "royalefish-b-general-12m-424k": [
+        70.0,
+        100
+      ],
+      "crownzero-live": [
+        91.0,
+        100
+      ],
+      "firstlight-everlight": [
+        35.0,
+        100
+      ],
+      "buttercup-e8": [
+        16.0,
+        16
+      ]
+    },
+    "firstlight-everlight": {
+      "crforge-scripted": [
+        97.5,
+        100
+      ],
+      "firstlight-general": [
+        11.0,
+        100
+      ],
+      "lily-il-20261130": [
+        90.0,
+        100
+      ],
+      "lily-ppo-20261202": [
+        74.0,
+        100
+      ],
+      "royalefish-b-general-12m-424k": [
+        80.0,
+        100
+      ],
+      "crownzero-live": [
+        98.0,
+        100
+      ],
+      "royalefish-b-general-v275": [
+        65.0,
+        100
+      ],
+      "buttercup-e8": [
+        16.0,
+        16
+      ]
+    },
+    "crownzero-live": {
+      "firstlight-everlight": [
+        2.0,
+        100
+      ],
+      "royalefish-b-general-v275": [
+        9.0,
+        100
+      ],
+      "crforge-scripted": [
+        86.0,
+        100
+      ],
+      "firstlight-general": [
+        23.0,
+        100
+      ],
+      "lily-il-20261130": [
+        19.0,
+        100
+      ],
+      "lily-ppo-20261202": [
+        7.0,
+        100
+      ],
+      "royalefish-b-general-12m-424k": [
+        16.0,
+        100
+      ],
+      "buttercup-e8": [
+        20.0,
+        42
+      ]
+    },
+    "buttercup-e8": {
+      "lily-ppo-20261202": [
+        0.0,
+        20
+      ],
+      "lily-il-20261130": [
+        6.0,
+        32
+      ],
+      "crforge-scripted": [
+        16.0,
+        22
+      ],
+      "firstlight-general": [
+        9.0,
+        26
+      ],
+      "royalefish-b-general-12m-424k": [
+        2.0,
+        26
+      ],
+      "firstlight-everlight": [
+        0.0,
+        16
+      ],
+      "royalefish-b-general-v275": [
+        0.0,
+        16
+      ],
+      "crownzero-live": [
+        22.0,
+        42
+      ]
+    }
+  }
+}

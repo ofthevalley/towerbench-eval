@@ -1,0 +1,38 @@
+{
+  "model": "Bradley-Terry, maximum likelihood over all games; weak prior N(mean, 400^2) on every rating; pair cap: a pair with n games counts as min(n, 200) games",
+  "prior_sd": 400.0,
+  "pair_cap": 200.0,
+  "scale": 400.0,
+  "base": 10,
+  "draw": 0.5,
+  "mean": null,
+  "anchor": {
+    "bot": "lily-il-20261130",
+    "rating": 1000.0
+  },
+  "runs": [
+    "run1",
+    "royalefish-v275",
+    "firstlight-everlight",
+    "crownzero",
+    "new-pairs",
+    "crownzero-replay",
+    "buttercup-sweep",
+    "buttercup-place"
+  ],
+  "fitted_utc": "2026-12-06T07:12:07Z",
+  "replaced_games_left_out": 500,
+  "games_with_result": 3000,
+  "games": 3000,
+  "ratings": {
+    "firstlight-everlight": 1212.5,
+    "royalefish-b-general-v275": 1207.1,
+    "lily-ppo-20261202": 1145.3,
+    "royalefish-b-general-12m-424k": 1076.9,
+    "firstlight-general": 1075.8,
+    "lily-il-20261130": 1000.0,
+    "crownzero-live": 769.6,
+    "buttercup-e8": 750.5,
+    "crforge-scripted": 470.2
+  }
+}

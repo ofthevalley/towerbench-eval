@@ -181,3 +181,20 @@ def test_pool_archetypes_cover_pool_and_agree_with_specialist_decks():
         if d.get("pool_deck") is not None:
             a = arch[str(d["pool_deck"])]
             assert (d["archetype"], d.get("subarchetype")) == (a["archetype"], a["subarchetype"]), name
+
+
+def test_bootstrap_fixed_brackets_estimate():
+    rng = np.random.default_rng(3)
+    frozen = {"a": 900.0, "b": 1000.0, "c": 1100.0}
+    true = 1050.0
+    recs = []
+    for o, ro in frozen.items():
+        p = 1 / (1 + 10 ** ((ro - true) / 400))
+        for k in range(40):
+            for g in range(2):
+                s = float(rng.random() < p)
+                seats = ["spec", o] if g == 0 else [o, "spec"]
+                recs.append({"seats": seats, "matchup": f"{o}#{k}", "score_seat0": s if g == 0 else 1 - s})
+    est = RT.fit_fixed(RT.outcomes(recs), frozen, ["spec"])["spec"]
+    lo, hi = RT.bootstrap_fixed(recs, frozen, ["spec"], iters=200)["spec"]
+    assert lo < est < hi and hi - lo < 200
