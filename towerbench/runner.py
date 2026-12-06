@@ -41,7 +41,7 @@ import numpy as np
 
 from . import rules as R
 from .bots import Game, make
-from .schedule import GameSpec
+from .schedule import Decks, GameSpec
 
 
 def ladder_config():
@@ -150,7 +150,7 @@ def hardware() -> dict:
     return {"cpu": cpu, "cores": cores, "gpu": gpu, "host": platform.node()}
 
 
-def play(games: list[GameSpec], roster: dict, pool: list[dict], install: str, tables: str,
+def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
          out_path: str | Path, envs: int = 16, jvm_args=(), log=sys.stderr,
          deadline_ms: float | None = R.DECISION_DEADLINE_MS) -> dict:
     """Plays ``games``. ``deadline_ms`` is the per-decision limit; with ``None`` decisions are
@@ -182,6 +182,8 @@ def play(games: list[GameSpec], roster: dict, pool: list[dict], install: str, ta
     for b in needed:
         mb = entries[b].get("max_batch", getattr(bots[b], "max_batch", None))
         batch[b] = int(mb) if mb else None
+    if isinstance(pool, list):  # a bare pool list: deck ids only
+        pool = Decks(pool)
     hw = hardware()
     log.write(f"[runner] hardware: {json.dumps(hw)}\n")
     limit = "not enforced" if deadline_ms is None else f"{deadline_ms:g} ms"
@@ -196,7 +198,7 @@ def play(games: list[GameSpec], roster: dict, pool: list[dict], install: str, ta
             wave = todo[w:w + n]
             real = len(wave)
             padded = wave + [wave[-1]] * (n - real)
-            setups = [[deck_setup(v, pool[g.decks[seat] - 1]) for g in padded] for seat in (0, 1)]
+            setups = [[deck_setup(v, pool[g.decks[seat]]) for g in padded] for seat in (0, 1)]
             v.reset([g.seed for g in padded],
                     [x[0] for x in setups[0]], [x[0] for x in setups[1]],
                     [x[1] for x in setups[0]], [x[1] for x in setups[1]],

@@ -11,14 +11,17 @@ import numpy as np
 
 from . import rules as R
 from .runner import deck_setup, make_vector, obs_hash
+from .schedule import Decks
 
 
-def check(records: list[dict], pool: list[dict], install: str, tables: str, jvm_args=()) -> list[dict]:
+def check(records: list[dict], pool, install: str, tables: str, jvm_args=()) -> list[dict]:
+    if isinstance(pool, list):  # a bare pool list: deck ids only
+        pool = Decks(pool)
     v = make_vector(1, install, tables, False, jvm_args)
     s = v.schema
     out = []
     for rec in records:
-        setups = [deck_setup(v, pool[rec["decks"][seat] - 1]) for seat in (0, 1)]
+        setups = [deck_setup(v, pool[rec["decks"][seat]]) for seat in (0, 1)]
         v.reset([rec["seed"]], [setups[0][0]], [setups[1][0]], [setups[0][1]], [setups[1][1]],
                 [setups[0][2]], [setups[1][2]])
         todo = [{t: a for t, a in rec["actions"][seat]} for seat in (0, 1)]
