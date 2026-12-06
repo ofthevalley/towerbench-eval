@@ -1,4 +1,44 @@
 {
   "note": "Decks of specialist entries that are not in pool/decks.json. Ids continue the pool's (201, 202, ...). Only the entry fixed to a deck ever plays it; deck draws come from the pool alone.",
-  "decks": []
+  "decks": [
+    {
+      "id": 201,
+      "entry": "spec-crrl-graveyard",
+      "source": "cr-rl-public main deck, cr_ai/configs/deck_graveyard.yaml (graveyard_poison) at commit 1e48facc; also the checkpoint cfg paths.deck. Not in eval/pool/decks.json (closest: 29, 109, 177, which differ in forms). Tower troop: the config's engine.tower_troop 'tower-princess'.",
+      "cards": [
+        "Baby Dragon (Evo)",
+        "Knight (Evo)",
+        "Tombstone (Hero)",
+        "Ice Wizard",
+        "Graveyard",
+        "Poison",
+        "Tornado",
+        "Barbarian Barrel"
+      ],
+      "tower": "Tower Princess",
+      "crforge": {
+        "cards": [
+          "BabyDragon",
+          "Knight",
+          "Tombstone",
+          "IceWizard",
+          "Graveyard",
+          "Poison",
+          "Tornado",
+          "BarbLog"
+        ],
+        "forms": [
+          "evo",
+          "evo",
+          "hero",
+          "normal",
+          "normal",
+          "normal",
+          "normal",
+          "normal"
+        ],
+        "tower": "King_PrincessTowers"
+      }
+    }
+  ]
 }
