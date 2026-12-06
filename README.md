@@ -38,6 +38,10 @@ pool/decks.json the deck pool
 pool/deck_archetypes.json  archetype of each pool deck
 pool/specialist_decks.json specialist entries' decks, by name, with archetypes
 results/<run>/  manifest, salt, drand beacon, schedule, ratings
+results/final/  the first board (runs 1-4, 3 Dec)
+results/board-20261206/  the generalist board of 6 Dec (runs 1-6), frozen for the specialists
+results/specialists/  specialist entries rated against that frozen board (runs 7-14)
+results/display_names.json  display names over the manifests' (Lily IL shows as Lily Baseline)
 tests/          checks that need no engine
 ```
 
@@ -65,7 +69,7 @@ python -m towerbench allocate --runs results/run1 ... results/run5 --bot NEW --o
 python -m towerbench commit   --run run6 --run-dir results/run6 --roster roster.json --plan place.json --salt-out SECRET/run6.hex
 ```
 
-A plan is a JSON list of `[a, b, matchups]` with `a < b`. For a specialist entry add `--frozen ratings.json` to `allocate`, and rate with `python -m towerbench rate-specialists --runs ... --frozen ratings.json --out results/specialists`.
+A plan is a JSON list of `[a, b, matchups]` with `a < b`. For a specialist entry add `--frozen ratings.json` to `allocate`, and rate with `python -m towerbench rate-specialists --runs ... --frozen ratings.json --out results/specialists --bootstrap 1000 --names results/display_names.json` (95% intervals resample matchups within each pair, with the frozen ratings held fixed).
 
 Shards can run in separate processes or machines; each writes its own file and can be restarted.
 
