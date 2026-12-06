@@ -100,6 +100,74 @@ def build(run: str, salt: bytes, drand: str, bots: list[str], pool_size: int,
     return games
 
 
+def load_decks(pool_path: str | Path, extra_path: str | Path | None = None) -> list[dict]:
+    """The pool decks, then the entry decks (decks of specialist entries that are not in the pool),
+    whose ids continue the pool's (201, 202, ...). Draws only ever come from the pool; an entry deck
+    is only ever played by the entry fixed to it."""
+    decks = load_pool(pool_path)
+    if extra_path is None:
+        return decks
+    data = json.loads(Path(extra_path).read_text(encoding="utf-8"))
+    extra = data["decks"] if isinstance(data, dict) else data
+    if [d["id"] for d in extra] != list(range(len(decks) + 1, len(decks) + len(extra) + 1)):
+        raise ValueError("entry deck ids must continue the pool's ids in order")
+    return decks + extra
+
+
+def build_plan(run: str, salt: bytes, drand: str, plan: list[tuple[str, str, int]], pool_size: int,
+               weights: list[int] | None = None, fixed: dict[str, int] | None = None) -> list[GameSpec]:
+    """Games for an explicit plan: ``(a, b, n)`` plays ``n`` matchups of the pair ``a < b``.
+
+    ``fixed`` maps a specialist entry to its one deck (a deck id); that entry always plays it, and
+    in its matchups game 1 swaps the bots *with* their decks, so the entry keeps its deck on both
+    seats while the opponent keeps the deck it drew. Matchups without a fixed entry are as in
+    ``build``: decks drawn per matchup (v1 uniform when ``weights`` is None, else v2 by usage) and
+    kept on their seats in game 1. Two fixed entries never meet."""
+    fixed = fixed or {}
+    if weights is not None and len(weights) != pool_size:
+        raise ValueError("one weight per pool deck")
+
+    def deck(m: str, bot: str) -> int:
+        if bot in fixed:
+            return int(fixed[bot])
+        if weights is None:
+            return S.deck_index(salt, run, drand, m, bot, pool_size) + 1
+        return S.deck_index_weighted(salt, run, drand, m, bot, weights) + 1
+
+    games = []
+    seen = set()
+    for a, b, n in plan:
+        if not a < b:
+            raise ValueError(f"plan pair {a}, {b} is not in id order")
+        if (a, b) in seen:
+            raise ValueError(f"plan pair {a}~{b} given twice")
+        seen.add((a, b))
+        if a in fixed and b in fixed:
+            raise ValueError(f"two fixed-deck entries in one pair: {a}~{b}")
+        follow = a in fixed or b in fixed
+        for k in range(int(n)):
+            m = f"{a}~{b}#{k:03d}"
+            seed = S.game_seed(salt, run, drand, m)
+            da, db = deck(m, a), deck(m, b)
+            games.append(GameSpec(run, f"{m}/g0", m, (a, b), seed, (a, b), (da, db)))
+            games.append(GameSpec(run, f"{m}/g1", m, (a, b), seed, (b, a), (db, da) if follow else (da, db)))
+    return games
+
+
+def allocate(total: int, info: dict[str, float]) -> dict[str, int]:
+    """Splits ``total`` matchups over opponents in proportion to ``info`` (largest remainder, ties
+    by id), so no opponent is played to the exclusion of the others."""
+    s = sum(info.values())
+    if total <= 0 or s <= 0:
+        return {k: 0 for k in info}
+    exact = {k: total * v / s for k, v in info.items()}
+    out = {k: int(x) for k, x in exact.items()}
+    rest = total - sum(out.values())
+    for k in sorted(exact, key=lambda k: (-(exact[k] - out[k]), k))[:rest]:
+        out[k] += 1
+    return out
+
+
 def shard(games: list[GameSpec], n: int, cost: dict[str, float] | None = None) -> list[list[GameSpec]]:
     """Splits the games into ``n`` shards of about equal estimated cost (a game costs the sum of
     its two bots' ``cost``, 1 each by default), keeping both games of a matchup together."""

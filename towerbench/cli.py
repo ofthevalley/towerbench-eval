@@ -4,7 +4,9 @@
     schedule  fetch the drand round, derive every game, write schedule.jsonl
     play      play one shard of the schedule
     merge     collect the shards into games.jsonl
+    allocate  placement: split a new bot's (or entry's) remaining matchups by information
     rate      fit the ratings over one or more runs
+    rate-specialists  rate specialist entries against frozen generalist ratings
     reveal    publish the salt and check it against the commitment and the schedule
     verify    re-derive a revealed run's schedule and check it against its games
     replay    replay games without the bots and check them bit for bit
@@ -76,8 +78,17 @@ def cmd_commit(a):
         sys.exit("manifest exists: a run is committed once")
     roster = json.loads(Path(a.roster).read_text(encoding="utf-8"))
     bots = [b["id"] for b in roster["bots"]]
+    fixed = {b["id"]: int(b["deck"]) for b in roster["bots"] if b.get("deck") is not None}
+    plan = None
+    if a.plan:
+        plan = [[x, y, int(k)] for x, y, k in json.loads(Path(a.plan).read_text(encoding="utf-8"))]
+        unknown = {b for x, y, _ in plan for b in (x, y)} - set(bots)
+        if unknown:
+            sys.exit(f"plan bots not in the roster: {sorted(unknown)}")
     exclude = _played_pairs(a.after) if a.after else set()
     pairs = SC.pairs_of(bots, exclude)
+    if plan is not None:
+        pairs = [(x, y) for x, y, _ in plan]
     if a.pairs:
         want = {tuple(sorted(x.split("~"))) for x in a.pairs}
         unknown = want - set(SC.pairs_of(bots))
@@ -94,6 +105,16 @@ def cmd_commit(a):
                     "reason": a.replaces_reason}
     if a.deck_draw == "usage":
         SC.load_weights(a.weights, len(SC.load_pool(a.pool)))
+    pool_size = len(SC.load_pool(a.pool))
+    if fixed:
+        if plan is None:
+            plan = [[x, y, a.matchups] for x, y in pairs]
+        all_decks = SC.load_decks(a.pool, a.entry_decks if any(d > pool_size for d in fixed.values()) else None)
+        bad = {k: d for k, d in fixed.items() if not 1 <= d <= len(all_decks)}
+        if bad:
+            sys.exit(f"fixed decks not found: {bad}")
+    if plan is not None:
+        SC.build_plan(a.run, b"\0" * 32, "none", [tuple(x) for x in plan], pool_size, None, fixed)  # checks
     salt = S.new_salt()
     salt_path = Path(a.salt_out)
     if salt_path.exists():
@@ -119,11 +140,13 @@ def cmd_commit(a):
         "rules": {"decision_ticks": R.DECISION_TICKS, "card_level": R.CARD_LEVEL,
                   "tower_level": R.TOWER_LEVEL, "command_delay_ticks": R.COMMAND_DELAY_TICKS,
                   "mask_version": R.MASK_VERSION, "length": "180 s, then up to 120 s overtime (engine default)",
-                  "matchups_per_pair": a.matchups,
+                  "matchups_per_pair": None if plan is not None else a.matchups,
                   "deck_draw": ("each bot uniformly from the pool, per matchup" if a.deck_draw == "uniform" else
                                 "each bot from the pool in proportion to the deck weights (how often each deck was "
                                 "played in the replay set), per matchup"),
-                  "deck_swap": "game 1 keeps the decks on their seats and swaps the bots",
+                  "deck_swap": ("game 1 keeps the decks on their seats and swaps the bots" if not fixed else
+                                "game 1 keeps the decks on their seats and swaps the bots; in a pair with a "
+                                "specialist entry (fixed deck), game 1 swaps the bots with their decks"),
                   "decision_deadline_ms": None if a.no_deadline else R.DECISION_DEADLINE_MS,
                   "deadline_enforced": not a.no_deadline,
                   "max_late_share": R.MAX_LATE_SHARE},
@@ -133,6 +156,10 @@ def cmd_commit(a):
                     if a.deck_draw == "usage" else {})},
         "bots": [{k: b[k] for k in ("id", "name", "public") if k in b} for b in roster["bots"]],
         "pairs": [list(p) for p in pairs],
+        **({"plan": plan} if plan is not None else {}),
+        **({"fixed_decks": fixed} if fixed else {}),
+        **({"entry_decks": {"file": "pool/entry_decks.json", "sha256": _sha256_file(a.entry_decks)}}
+           if fixed and any(d > pool_size for d in fixed.values()) else {}),
         "after_runs": [Path(d).name for d in (a.after or [])],
         "replaces": replaces,
         "code_commit": _git_head(),
@@ -152,6 +179,27 @@ def _run_weights(m: dict, weights_path, pool_size: int) -> tuple[list[int] | Non
     return SC.load_weights(weights_path, pool_size), None
 
 
+def _derive(m: dict, salt: bytes, drand: str, pool_size: int, weights) -> list:
+    """Every game of a run, from its manifest: a plan (per-pair matchup counts, fixed decks) when it
+    has one, else the round robin over its pairs."""
+    if "plan" in m:
+        return SC.build_plan(m["run"], salt, drand, [tuple(x) for x in m["plan"]], pool_size, weights,
+                             {k: int(v) for k, v in (m.get("fixed_decks") or {}).items()})
+    bots = sorted({b for p in m["pairs"] for b in p})
+    games = SC.build(m["run"], salt, drand, bots, pool_size, m["rules"]["matchups_per_pair"], weights=weights)
+    return [g for g in games if list(g.pair) in m["pairs"]]
+
+
+def _decks(m: dict, pool_path, entry_path) -> list[dict]:
+    """The decks a run plays: the pool, plus the entry decks when the run committed them."""
+    committed = m.get("entry_decks")
+    if committed is None:
+        return SC.load_pool(pool_path)
+    if _sha256_file(entry_path) != committed["sha256"]:
+        sys.exit("entry decks file differs from the committed one")
+    return SC.load_decks(pool_path, entry_path)
+
+
 def cmd_schedule(a):
     run_dir = Path(a.run_dir)
     m = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
@@ -168,10 +216,7 @@ def cmd_schedule(a):
     weights, err = _run_weights(m, a.weights, len(pool))
     if err:
         sys.exit(err)
-    bots = sorted({b for p in m["pairs"] for b in p})
-    games = SC.build(m["run"], salt, drand, bots, len(pool), m["rules"]["matchups_per_pair"],
-                     weights=weights)
-    games = [g for g in games if list(g.pair) in m["pairs"]]
+    games = _derive(m, salt, drand, len(pool), weights)
     with open(run_dir / "schedule.jsonl", "w", encoding="utf-8") as f:
         for g in games:
             f.write(json.dumps(g.to_json(), separators=(",", ":")) + "\n")
@@ -209,7 +254,7 @@ def cmd_play(a):
         games = out
     cost = {b["id"]: float(b.get("cost", 1.0)) for b in roster["bots"]}
     part = SC.shard(games, a.shards, cost)[a.shard]
-    pool = SC.load_pool(a.pool)
+    pool = _decks(m, a.pool, a.entry_decks)
     from .runner import play
 
     res = play(part, roster, pool, a.install, a.tables, run_dir / "games" / f"{a.tag}-shard-{a.shard:03d}.jsonl",
@@ -259,13 +304,13 @@ def cmd_merge(a):
               f"manifest's ({want}), e.g. {odd[0]}")
 
 
-def cmd_rate(a):
-    from . import rating as RT
-
+def _load_records(run_dirs) -> tuple[list[dict], dict, int, dict]:
+    """Games of the runs (minus games a later run replaces), bot names, the count left out, and
+    the replacement map."""
     records = []
     names = {}
     drop: dict[str, set] = {}
-    for d in a.runs:
+    for d in run_dirs:
         m = json.loads((Path(d) / "manifest.json").read_text(encoding="utf-8"))
         names.update({b["id"]: b.get("name", b["id"]) for b in m["bots"]})
         rep = m.get("replaces")
@@ -273,42 +318,52 @@ def cmd_rate(a):
             for run in rep["runs"]:
                 drop.setdefault(run, set()).update(rep["bots"])
     replaced = 0
-    for d in a.runs:
+    for d in run_dirs:
         recs = _read_jsonl(Path(d) / "games.jsonl")
         gone = drop.get(recs[0]["run"] if recs else None, set())
         keep = [r for r in recs if not (set(r["seats"]) & gone)]
         replaced += len(recs) - len(keep)
         records += keep
+    return records, names, replaced, drop
+
+
+def _opt(x: str) -> float | None:
+    return None if str(x).lower() == "none" else float(x)
+
+
+def _model_text(prior_sd, pair_cap) -> str:
+    t = "Bradley-Terry, maximum likelihood over all games"
+    if prior_sd is not None:
+        t += f"; weak prior N(mean, {prior_sd:g}^2) on every rating"
+    if pair_cap is not None:
+        t += f"; pair cap: a pair with n games counts as min(n, {pair_cap:g}) games"
+    return t
+
+
+def cmd_rate(a):
+    from . import rating as RT
+
+    records, names, replaced, drop = _load_records(a.runs)
     if replaced:
         print(f"{replaced} games left out: replaced by a later run ({json.dumps({k: sorted(v) for k, v in drop.items()})})")
     anchor = None if a.anchor == "none" else a.anchor
-    ratings = RT.fit(RT.outcomes(records), anchor=anchor, anchor_rating=a.anchor_rating)
+    prior_sd, pair_cap = _opt(a.prior_sd), _opt(a.pair_cap)
+    ratings = RT.fit(RT.outcomes(records), anchor=anchor, anchor_rating=a.anchor_rating,
+                     prior_sd=prior_sd, pair_cap=pair_cap)
     rows = RT.summary(records, ratings)
     for r in rows:
         r["name"] = names.get(r["bot"], r["bot"])
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     _write_json(out / "ratings.json", {
-        "model": "Bradley-Terry, maximum likelihood over all games",
+        "model": _model_text(prior_sd, pair_cap), "prior_sd": prior_sd, "pair_cap": pair_cap,
         "scale": R.ELO_SCALE, "base": 10, "draw": 0.5, "mean": None if anchor else R.ELO_MEAN,
         "anchor": {"bot": anchor, "rating": a.anchor_rating} if anchor else None,
         "runs": [Path(d).name for d in a.runs], "fitted_utc": _now(), "replaced_games_left_out": replaced,
         "games_with_result": len(RT.outcomes(records)), "games": len(records),
         "ratings": {r["bot"]: r["rating"] for r in rows}})
     _write_json(out / "summary.json", rows)
-    lines = ["| bot | rating | games | wins | draws | losses | no result | score | late % |",
-             "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
-    for r in rows:
-        late = "n/a" if r["late_share"] is None else f"{100 * r['late_share']:.2f}"
-        if r["over_late_limit"]:
-            late += " (over)"
-        lines.append(f"| {r['name']} | {r['rating']:.0f} | {r['games']} | {r['wins']} | {r['draws']} | "
-                     f"{r['losses']} | {r['no_result']} | {r['score']:.3f} | {late} |")
-    over = [r["name"] for r in rows if r["over_late_limit"]]
-    lines.append("")
-    lines.append(f"late %: decisions forfeited for missing the {R.DECISION_DEADLINE_MS:g} ms deadline, "
-                 f"in games played with it enforced (n/a: none). Over {100 * R.MAX_LATE_SHARE:g}%: "
-                 f"not listed. Over: {', '.join(over) if over else 'none'}.")
+    lines = _summary_lines(rows)
     (out / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
     if a.bootstrap:
@@ -318,7 +373,94 @@ def cmd_rate(a):
         print(json.dumps(ci, indent=1))
 
 
-def _check_schedule(run_dir: Path, salt: bytes, pool_path, weights_path=None) -> tuple[bool, str]:
+def _summary_lines(rows: list[dict], deck_col: bool = False) -> list[str]:
+    head = "| bot | " + ("deck | " if deck_col else "") + "rating | games | wins | draws | losses | no result | score | late % |"
+    lines = [head, "|---|" + ("---|" if deck_col else "") + "---:|---:|---:|---:|---:|---:|---:|---:|"]
+    for r in rows:
+        late = "n/a" if r["late_share"] is None else f"{100 * r['late_share']:.2f}"
+        if r["over_late_limit"]:
+            late += " (over)"
+        prov = " (provisional)" if r.get("provisional") else ""
+        deck = f"{r.get('deck_name', '')} | " if deck_col else ""
+        lines.append(f"| {r['name']}{prov} | {deck}{r['rating']:.0f} | {r['games']} | {r['wins']} | {r['draws']} | "
+                     f"{r['losses']} | {r['no_result']} | {r['score']:.3f} | {late} |")
+    over = [r["name"] for r in rows if r["over_late_limit"]]
+    lines.append("")
+    lines.append(f"late %: decisions forfeited for missing the {R.DECISION_DEADLINE_MS:g} ms deadline, "
+                 f"in games played with it enforced (n/a: none). Over {100 * R.MAX_LATE_SHARE:g}%: "
+                 f"not listed. Over: {', '.join(over) if over else 'none'}. Provisional: under "
+                 f"{R.PLACEMENT_GAMES} games with a result.")
+    return lines
+
+
+def cmd_rate_specialists(a):
+    """Specialist entries rated against the frozen generalist ratings (``--frozen``)."""
+    from . import rating as RT
+
+    frozen_doc = json.loads(Path(a.frozen).read_text(encoding="utf-8"))
+    frozen = {k: float(v) for k, v in frozen_doc["ratings"].items()}
+    records, names, replaced, _ = _load_records(a.runs)
+    decks = {}
+    fixed = {}
+    for d in a.runs:
+        m = json.loads((Path(d) / "manifest.json").read_text(encoding="utf-8"))
+        fixed.update(m.get("fixed_decks") or {})
+        if fixed:
+            decks_list = _decks(m, a.pool, a.entry_decks)
+            decks.update({k: decks_list[int(v) - 1] for k, v in fixed.items()})
+    prior_sd, pair_cap = _opt(a.prior_sd), _opt(a.pair_cap)
+    entries = sorted(fixed)
+    ratings = RT.fit_fixed(RT.outcomes(records), frozen, entries, prior_sd=prior_sd, pair_cap=pair_cap)
+    mine = [r for r in records if set(r["seats"]) & set(entries)]
+    rows = RT.summary(mine, ratings)
+    for r in rows:
+        r["name"] = names.get(r["bot"], r["bot"])
+        dk = decks.get(r["bot"])
+        r["deck_id"] = int(fixed[r["bot"]])
+        r["deck"] = dk
+        r["deck_name"] = ", ".join(dk["cards"]) if dk else ""
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    _write_json(out / "specialist_ratings.json", {
+        "model": _model_text(prior_sd, pair_cap) + "; each entry fitted against the frozen ratings, which do not move",
+        "frozen": {"file": str(a.frozen), "sha256": _sha256_file(a.frozen), "ratings": frozen},
+        "runs": [Path(d).name for d in a.runs], "fitted_utc": _now(),
+        "ratings": {r["bot"]: r["rating"] for r in rows}})
+    _write_json(out / "specialist_summary.json", rows)
+    lines = _summary_lines(rows, deck_col=True)
+    (out / "specialist_summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("\n".join(lines))
+
+
+def cmd_allocate(a):
+    """Placement round 2: split ``--matchups`` matchups of ``--bot`` over ``--opponents`` in
+    proportion to p(1 - p) at the current estimate (largest remainder). The estimate is the fit over
+    ``--runs`` (with ``--frozen``: the entry's fit against those frozen ratings). Writes a plan file
+    for ``commit --plan``."""
+    from . import rating as RT
+
+    records, _, _, _ = _load_records(a.runs)
+    games = RT.outcomes(records)
+    if a.frozen:
+        frozen = {k: float(v) for k, v in json.loads(Path(a.frozen).read_text(encoding="utf-8"))["ratings"].items()}
+        est = RT.fit_fixed(games, frozen, [a.bot])[a.bot]
+        opp = {o: frozen[o] for o in a.opponents}
+    else:
+        r = RT.fit(games)
+        est, opp = r[a.bot], {o: r[o] for o in a.opponents}
+    info = {}
+    for o, ro in opp.items():
+        p = 1 / (1 + 10 ** ((ro - est) / R.ELO_SCALE))
+        info[o] = p * (1 - p)
+    alloc = SC.allocate(a.matchups, info)
+    plan = [[*sorted((a.bot, o)), n] for o, n in sorted(alloc.items()) if n > 0]
+    _write_json(a.out, plan)
+    print(json.dumps({"estimate": round(est, 1), "opponents": {o: round(v, 1) for o, v in opp.items()},
+                      "matchups": alloc}, indent=1))
+
+
+def _check_schedule(run_dir: Path, salt: bytes, pool_path, weights_path=None,
+                    entry_path=None) -> tuple[bool, str]:
     m = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
     if S.commitment(salt) != m["salt_sha256"]:
         return False, "salt does not match the commitment"
@@ -336,10 +478,9 @@ def _check_schedule(run_dir: Path, salt: bytes, pool_path, weights_path=None) ->
     weights, err = _run_weights(m, weights_path, len(pool))
     if err:
         return False, err
-    bots = sorted({b for p in m["pairs"] for b in p})
-    want = {g.game: g.to_json() for g in SC.build(m["run"], salt, drand, bots, len(pool),
-                                                  m["rules"]["matchups_per_pair"], weights=weights)
-            if list(g.pair) in m["pairs"]}
+    if "entry_decks" in m and (entry_path is None or _sha256_file(entry_path) != m["entry_decks"]["sha256"]):
+        return False, "entry decks file differs from the committed one"
+    want = {g.game: g.to_json() for g in _derive(m, salt, drand, len(pool), weights)}
     sched = {d["game"]: d for d in _read_jsonl(run_dir / "schedule.jsonl")}
     if sched != want:
         return False, "schedule.jsonl differs from the derivation"
@@ -355,7 +496,7 @@ def _check_schedule(run_dir: Path, salt: bytes, pool_path, weights_path=None) ->
 def cmd_reveal(a):
     run_dir = Path(a.run_dir)
     salt = bytes.fromhex(Path(a.salt).read_text(encoding="utf-8").strip())
-    ok, msg = _check_schedule(run_dir, salt, a.pool, a.weights)
+    ok, msg = _check_schedule(run_dir, salt, a.pool, a.weights, a.entry_decks)
     if not ok:
         sys.exit(msg)
     (run_dir / "salt.txt").write_text(salt.hex() + "\n", encoding="utf-8")
@@ -365,7 +506,7 @@ def cmd_reveal(a):
 def cmd_verify(a):
     run_dir = Path(a.run_dir)
     salt = bytes.fromhex((run_dir / "salt.txt").read_text(encoding="utf-8").strip())
-    ok, msg = _check_schedule(run_dir, salt, a.pool, a.weights)
+    ok, msg = _check_schedule(run_dir, salt, a.pool, a.weights, a.entry_decks)
     print(("OK: " if ok else "FAIL: ") + msg)
     sys.exit(0 if ok else 1)
 
@@ -376,9 +517,10 @@ def cmd_replay(a):
     from .replay import check
 
     recs = _read_jsonl(Path(a.run_dir) / "games.jsonl")
+    m = json.loads((Path(a.run_dir) / "manifest.json").read_text(encoding="utf-8"))
     if a.games and a.games < len(recs):
         recs = random.Random(a.sample_seed).sample(recs, a.games)
-    res = check(recs, SC.load_pool(a.pool), a.install, a.tables, a.jvm_arg or [])
+    res = check(recs, _decks(m, a.pool, a.entry_decks), a.install, a.tables, a.jvm_arg or [])
     bad = [r for r in res if not r["ok"]]
     print(json.dumps({"checked": len(res), "mismatched": len(bad), "examples": bad[:5]}, indent=1))
     sys.exit(1 if bad else 0)
@@ -390,6 +532,7 @@ def main(argv=None):
     here = Path(__file__).resolve().parent.parent
     pool_default = str(here / "pool" / "decks.json")
     weights_default = str(here / "pool" / "deck_weights.json")
+    entry_default = str(here / "pool" / "entry_decks.json")
 
     c = sub.add_parser("commit")
     c.add_argument("--run", required=True)
@@ -412,6 +555,9 @@ def main(argv=None):
                    help="usage (default since 5 Dec 2026): decks in proportion to how often they were played; "
                         "uniform: every deck equally (runs 1-4)")
     c.add_argument("--weights", default=weights_default, help="deck weights for --deck-draw usage")
+    c.add_argument("--plan", help="JSON list of [a, b, matchups] (a < b): play exactly these")
+    c.add_argument("--entry-decks", default=entry_default,
+                   help="decks of specialist entries that are not in the pool (ids continue the pool's)")
     c.set_defaults(fn=cmd_commit)
 
     c = sub.add_parser("schedule")
@@ -436,6 +582,7 @@ def main(argv=None):
     c.add_argument("--jvm-arg", action="append")
     c.add_argument("--no-deadline", action="store_true",
                    help="tests and checks only: time decisions but forfeit none (recorded per game)")
+    c.add_argument("--entry-decks", default=entry_default)
     c.set_defaults(fn=cmd_play)
 
     c = sub.add_parser("merge")
@@ -449,7 +596,28 @@ def main(argv=None):
     c.add_argument("--notes-out")
     c.add_argument("--anchor", default=R.ANCHOR_BOT, help='bot id fixed at --anchor-rating, or "none" for mean 1000')
     c.add_argument("--anchor-rating", type=float, default=R.ANCHOR_RATING)
+    c.add_argument("--prior-sd", default=str(R.PRIOR_SD), help='prior sd in Elo, or "none" (runs 1-4 fit)')
+    c.add_argument("--pair-cap", default=str(R.PAIR_CAP), help='games per pair counted at most, or "none"')
     c.set_defaults(fn=cmd_rate)
+
+    c = sub.add_parser("rate-specialists")
+    c.add_argument("--runs", nargs="+", required=True)
+    c.add_argument("--frozen", required=True, help="ratings.json of the frozen generalist board")
+    c.add_argument("--out", required=True)
+    c.add_argument("--pool", default=pool_default)
+    c.add_argument("--entry-decks", default=entry_default)
+    c.add_argument("--prior-sd", default=str(R.PRIOR_SD))
+    c.add_argument("--pair-cap", default=str(R.PAIR_CAP))
+    c.set_defaults(fn=cmd_rate_specialists)
+
+    c = sub.add_parser("allocate")
+    c.add_argument("--runs", nargs="+", required=True, help="every run with games so far (board + sweep)")
+    c.add_argument("--bot", required=True)
+    c.add_argument("--opponents", nargs="+", required=True)
+    c.add_argument("--matchups", type=int, required=True)
+    c.add_argument("--frozen", help="for a specialist entry: ratings.json of the frozen board")
+    c.add_argument("--out", required=True)
+    c.set_defaults(fn=cmd_allocate)
 
     for name, fn in (("reveal", cmd_reveal), ("verify", cmd_verify)):
         c = sub.add_parser(name)
@@ -458,6 +626,7 @@ def main(argv=None):
             c.add_argument("--salt", required=True)
         c.add_argument("--pool", default=pool_default)
         c.add_argument("--weights", default=weights_default, help="used only if the run committed deck weights")
+        c.add_argument("--entry-decks", default=entry_default, help="used only if the run committed entry decks")
         c.set_defaults(fn=fn)
 
     c = sub.add_parser("replay")
@@ -467,6 +636,7 @@ def main(argv=None):
     c.add_argument("--tables", required=True)
     c.add_argument("--games", type=int, default=0)
     c.add_argument("--sample-seed", type=int, default=0)
+    c.add_argument("--entry-decks", default=entry_default)
     c.add_argument("--jvm-arg", action="append")
     c.set_defaults(fn=cmd_replay)
 

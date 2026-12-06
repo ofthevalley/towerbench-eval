@@ -30,4 +30,14 @@ ANCHOR_BOT = "lily-il-20261130"
 ANCHOR_RATING = 1000.0
 """the reference bot whose rating is fixed; every other rating is measured from it"""
 
+PRIOR_SD = 400.0
+"""weak prior on every rating, N(mean, 400^2): worth under one game (since 5 Dec 2026)"""
+PAIR_CAP = 200
+"""a pair with n games counts as min(n, 200) games in the fit (since 5 Dec 2026)"""
+PLACEMENT_GAMES = 200
+"""a new bot or specialist entry plays 200 placement games; below that it is shown provisional"""
+PLACEMENT_SWEEP_MATCHUPS = 3
+"""placement opens with 3 matchups (6 games) against every opponent; the rest go where they tell
+the most (in proportion to p(1 - p) at the current estimate)"""
+
 FORM_SLOTS = {"normal": 0, "evo": "slot_evolution", "hero": "slot_hero"}
