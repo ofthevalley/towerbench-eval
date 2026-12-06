@@ -2,11 +2,19 @@
 
 P(i beats j) = 1 / (1 + 10 ** ((R_j - R_i) / 400)); a draw counts as half a win for each side;
 ratings are shifted so the anchor bot (rules.ANCHOR_BOT) sits at rules.ANCHOR_RATING, or so the mean
-is 1000 when no anchor is given. There is no prior. Games with no result
-(cut short or faulted) are left out of the fit and counted apart.
+is 1000 when no anchor is given. Games with no result (cut short or faulted) are left out of the fit
+and counted apart.
 
-The maximum exists only when no group of bots won (or lost) every game against the rest; when it
-does not, the fit stops with an error naming the problem rather than reporting huge numbers.
+Since 5 Dec 2026 (rules.PRIOR_SD, rules.PAIR_CAP) the fit has
+- a weak prior: each rating ~ N(mean, 400^2), worth under one game, so a bot that won or lost every
+  game still gets a finite rating; and
+- a pair cap: a pair with n games counts as min(n, 200) games (each game weighs min(n, 200) / n), so
+  a pair played very often cannot dominate the fit and a newcomer's 200 placement games move it fully.
+With ``prior_sd=None`` and ``pair_cap=None`` it is the plain fit of runs 1-4 (which then needs every
+bot to have won and lost something).
+
+``fit_fixed`` rates specialist entries against frozen ratings: each entry's rating is fitted from its
+games against bots whose ratings are held fixed, so the entries never move the frozen board.
 """
 
 from __future__ import annotations
@@ -16,7 +24,8 @@ from collections import defaultdict
 
 import numpy as np
 
-from .rules import ANCHOR_BOT, ANCHOR_RATING, ELO_MEAN, ELO_SCALE, MAX_LATE_SHARE
+from .rules import (ANCHOR_BOT, ANCHOR_RATING, ELO_MEAN, ELO_SCALE, MAX_LATE_SHARE, PAIR_CAP, PLACEMENT_GAMES,
+                    PRIOR_SD)
 
 K = math.log(10) / ELO_SCALE
 
@@ -31,15 +40,27 @@ def outcomes(records: list[dict]) -> list[tuple[str, str, float]]:
     return out
 
 
+def pair_weights(games: list[tuple[str, str, float]], cap: float | None) -> np.ndarray:
+    """Each game's weight under the pair cap: min(n, cap) / n for a pair with n games."""
+    if cap is None:
+        return np.ones(len(games))
+    n = defaultdict(int)
+    for g in games:
+        n[tuple(sorted(g[:2]))] += 1
+    return np.array([min(n[k], cap) / n[k] for k in (tuple(sorted(g[:2])) for g in games)], float)
+
+
 def fit(games: list[tuple[str, str, float]], bots: list[str] | None = None,
         tol: float = 1e-12, max_iter: int = 200, anchor: str | None = ANCHOR_BOT,
-        anchor_rating: float = ANCHOR_RATING) -> dict[str, float]:
+        anchor_rating: float = ANCHOR_RATING, prior_sd: float | None = PRIOR_SD,
+        pair_cap: float | None = PAIR_CAP) -> dict[str, float]:
     bots = sorted(bots or {b for g in games for b in g[:2]})
     idx = {b: i for i, b in enumerate(bots)}
     n = len(bots)
     a = np.array([idx[g[0]] for g in games])
     b = np.array([idx[g[1]] for g in games])
     s = np.array([g[2] for g in games])
+    w = pair_weights(games, pair_cap)
     total = np.zeros(n)
     played = np.zeros(n)
     np.add.at(total, a, s)
@@ -49,31 +70,38 @@ def fit(games: list[tuple[str, str, float]], bots: list[str] | None = None,
     for i, bot in enumerate(bots):
         if played[i] == 0:
             raise ValueError(f"{bot} has no games with a result")
-        if total[i] == 0 or total[i] == played[i]:
+        if prior_sd is None and (total[i] == 0 or total[i] == played[i]):
             raise ValueError(f"{bot} scored {total[i]:g} of {played[i]:g}: no finite maximum")
+    lam = 0.0 if prior_sd is None else 1.0 / (prior_sd * K) ** 2
     theta = np.zeros(n)
 
     def loglik(t):
         d = t[a] - t[b]
-        return float(np.sum(s * -np.logaddexp(0, -d) + (1 - s) * -np.logaddexp(0, d)))
+        return float(np.sum(w * (s * -np.logaddexp(0, -d) + (1 - s) * -np.logaddexp(0, d)))
+                     - 0.5 * lam * np.sum(t * t))
 
     ll = loglik(theta)
     for _ in range(max_iter):
         d = theta[a] - theta[b]
         p = 1 / (1 + np.exp(-d))
-        r = s - p
+        r = w * (s - p)
         grad = np.zeros(n)
         np.add.at(grad, a, r)
         np.add.at(grad, b, -r)
-        w = p * (1 - p)
+        grad -= lam * theta
+        q = w * p * (1 - p)
         H = np.zeros((n, n))
-        np.add.at(H, (a, a), -w)
-        np.add.at(H, (b, b), -w)
-        np.add.at(H, (a, b), w)
-        np.add.at(H, (b, a), w)
-        # Fix the gauge: the step is taken in the space of mean-zero ratings.
-        step = np.linalg.lstsq(-H + np.ones((n, n)) / n, grad, rcond=None)[0]
-        step -= step.mean()
+        np.add.at(H, (a, a), -q)
+        np.add.at(H, (b, b), -q)
+        np.add.at(H, (a, b), q)
+        np.add.at(H, (b, a), q)
+        H -= lam * np.eye(n)
+        if lam:
+            step = np.linalg.solve(-H, grad)
+        else:
+            # Fix the gauge: the step is taken in the space of mean-zero ratings.
+            step = np.linalg.lstsq(-H + np.ones((n, n)) / n, grad, rcond=None)[0]
+            step -= step.mean()
         t = 1.0
         while True:
             new = theta + t * step
@@ -89,6 +117,43 @@ def fit(games: list[tuple[str, str, float]], bots: list[str] | None = None,
         return {bot: float(anchor_rating + (theta[i] - theta[idx[anchor]]) / K) for i, bot in enumerate(bots)}
     theta -= theta.mean()
     return {bot: float(ELO_MEAN + theta[i] / K) for i, bot in enumerate(bots)}
+
+
+def fit_fixed(games: list[tuple[str, str, float]], frozen: dict[str, float], entries: list[str] | None = None,
+              prior_sd: float | None = PRIOR_SD, pair_cap: float | None = PAIR_CAP,
+              prior_mean: float | None = None, tol: float = 1e-10, max_iter: int = 100) -> dict[str, float]:
+    """Ratings of ``entries`` (default: every bot not in ``frozen``) from their games against frozen
+    bots, whose ratings stay as given. Games between two entries or two frozen bots are ignored. The
+    prior is centred on ``prior_mean`` (default: the mean frozen rating)."""
+    mean = float(np.mean(list(frozen.values()))) if prior_mean is None else prior_mean
+    entries = sorted(entries or {b for g in games for b in g[:2] if b not in frozen})
+    out = {}
+    lam = 0.0 if prior_sd is None else 1.0 / (prior_sd * K) ** 2
+    for e in entries:
+        opp_ids, opp, s = [], [], []
+        for x, y, sc in games:
+            if x == e and y in frozen:
+                opp_ids.append(y), opp.append(frozen[y]), s.append(sc)
+            elif y == e and x in frozen:
+                opp_ids.append(x), opp.append(frozen[x]), s.append(1.0 - sc)
+        if not s:
+            raise ValueError(f"{e} has no games with a result against the frozen bots")
+        o, s = K * np.array(opp), np.array(s)
+        w = pair_weights([(e, y, 0.0) for y in opp_ids], pair_cap)
+        if prior_sd is None and (s.sum() == 0 or s.sum() == len(s)):
+            raise ValueError(f"{e} scored {s.sum():g} of {len(s)}: no finite maximum")
+        m = K * mean
+        x = m
+        for _ in range(max_iter):
+            p = 1 / (1 + np.exp(-(x - o)))
+            grad = np.sum(w * (s - p)) - lam * (x - m)
+            curv = np.sum(w * p * (1 - p)) + lam
+            step = grad / curv
+            x += step
+            if abs(step) < tol:
+                break
+        out[e] = float(x / K)
+    return out
 
 
 def summary(records: list[dict], ratings: dict[str, float]) -> list[dict]:
@@ -135,6 +200,7 @@ def summary(records: list[dict], ratings: dict[str, float]) -> list[dict]:
         row["latency_ms_mean"] = round(tm["ms_sum"] / n, 2) if n else None
         row["latency_ms_max"] = tm["ms_max"] if n else None
         row["over_late_limit"] = bool(n and tm["late"] / n > MAX_LATE_SHARE)
+        row["provisional"] = counted < PLACEMENT_GAMES
         out.append({"bot": bot, "rating": round(rating, 1), **row})
     return out
 

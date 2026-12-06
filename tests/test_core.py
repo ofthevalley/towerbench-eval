@@ -71,3 +71,77 @@ def test_schedule_v1_unchanged_and_v2_weighted():
     assert share4 > 0.97
     for g0, g1 in zip(v2[::2], v2[1::2]):
         assert g0.decks == g1.decks and g0.seats == g1.seats[::-1]
+
+
+def test_plan_fixed_deck_follows_entry():
+    plan = [("a", "spec", 2), ("b", "spec", 1), ("a", "b", 1)]
+    games = SC.build_plan("r", b"k" * 32, "x", plan, 200, None, {"spec": 205})
+    assert len(games) == 8
+    for g in games:
+        if "spec" in g.seats:
+            assert g.decks[g.seats.index("spec")] == 205
+    # in a specialist pair game 1 swaps bots with their decks; the opponent keeps its draw
+    g0, g1 = games[0], games[1]
+    assert g0.seats == ("a", "spec") and g1.seats == ("spec", "a")
+    assert g1.decks == (g0.decks[1], g0.decks[0]) and g0.seed == g1.seed
+    # a pair without an entry keeps the decks on their seats, as in build
+    h0, h1 = games[6], games[7]
+    assert h0.decks == h1.decks and h1.seats == ("b", "a")
+    # the plan's matchups of a plain pair are the round robin's
+    rr = SC.build("r", b"k" * 32, "x", ["a", "b"], 200, matchups=1)
+    assert [h0, h1] == rr
+
+
+def test_plan_rejects_two_entries_and_order():
+    import pytest
+    with pytest.raises(ValueError):
+        SC.build_plan("r", b"k" * 32, "x", [("s1", "s2", 1)], 200, None, {"s1": 1, "s2": 2})
+    with pytest.raises(ValueError):
+        SC.build_plan("r", b"k" * 32, "x", [("b", "a", 1)], 200)
+
+
+def test_allocate_sums_and_spreads():
+    alloc = SC.allocate(76, {"x": 0.25, "y": 0.24, "z": 0.10, "w": 0.01})
+    assert sum(alloc.values()) == 76
+    assert alloc["x"] >= alloc["y"] > alloc["z"] > alloc["w"] >= 0
+
+
+def test_prior_makes_perfect_record_finite_and_small_effect():
+    games = [("a", "b", 1.0)] * 10 + [("b", "c", 0.5)] * 40 + [("a", "c", 0.7)] * 0
+    r = RT.fit(games, anchor=None)
+    assert all(np.isfinite(list(r.values())))
+    rng = np.random.default_rng(2)
+    true = {"a": 1150.0, "b": 1000.0, "c": 850.0}
+    many = []
+    for x in true:
+        for y in true:
+            if x < y:
+                for _ in range(150):
+                    p = 1 / (1 + 10 ** ((true[y] - true[x]) / 400))
+                    many.append((x, y, float(rng.random() < p)))
+    plain = RT.fit(many, anchor=None, prior_sd=None, pair_cap=None)
+    weak = RT.fit(many, anchor=None)
+    assert max(abs(plain[k] - weak[k]) for k in true) < 3
+
+
+def test_pair_cap_limits_heavy_pair():
+    # a~b played 5000 times at 50%, c beat a 150 of 200: c's rating must not be dragged by the cap'd pair
+    games = [("a", "b", 0.5)] * 5000 + [("c", "a", 1.0)] * 150 + [("c", "a", 0.0)] * 50 + \
+            [("c", "b", 1.0)] * 150 + [("c", "b", 0.0)] * 50
+    w = RT.pair_weights(games, 200)
+    assert abs(w[:5000].sum() - 200) < 1e-9 and abs(w[5000:].sum() - 400) < 1e-9
+
+
+def test_fit_fixed_recovers_and_freezes():
+    rng = np.random.default_rng(3)
+    frozen = {"g1": 1200.0, "g2": 1000.0, "g3": 800.0}
+    true = 1100.0
+    games = []
+    for g, rg in frozen.items():
+        for _ in range(3000):
+            p = 1 / (1 + 10 ** ((rg - true) / 400))
+            games.append(("spec", g, float(rng.random() < p)) if rng.random() < 0.5 else
+                         (g, "spec", float(rng.random() >= p)))
+    games += [("g1", "g2", 1.0)] * 10  # ignored: two frozen bots
+    r = RT.fit_fixed(games, frozen, ["spec"], pair_cap=None)
+    assert abs(r["spec"] - true) < 15
