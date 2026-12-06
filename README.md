@@ -16,9 +16,10 @@ It holds the match runner, the seed and schedule derivation, the rating fit, the
 | Battle | 1v1 ladder battle, card and tower level 11, decision every 5 ticks, 20-tick command delay, 180 s plus up to 120 s overtime |
 | Real time | each decision is due within 250 ms of wall time (one decision interval), per bot, game and decision, from handing the bot its observation to its action, adapter included; a late decision is forfeited (the wait is applied, the late answer dropped); a bot late on more than 5% of its decisions over a run is not listed; a seat's first decision of each game (warm-up, model load) is not timed. Hardware per bot seat: one dedicated CPU core and one NVIDIA GPU of compute capability 7.0 or newer (V100 or newer), which the bot may use; the CPU and GPU models are recorded in each game record (`hardware`) and in `bots.json`. Run 1 was played before this rule and has no decision times. |
 | Decks | `pool/decks.json`, 200 decks; each deck includes its tower troop |
-| Schedule | full round robin; 50 matchups per pair; in each matchup each bot draws a deck from the pool, in proportion to how often it was played in the replay set (`pool/deck_weights.json`; runs 1–4 drew uniformly, and each run's manifest records which); a matchup is two games on one seed, the second with the bots swapping seats (the decks stay on their seats) |
+| Schedule | runs 1–4: full round robin, 50 matchups per pair. Since 5 Dec 2026 a new bot plays **200 placement games**: 3 matchups (6 games) against every opponent, then the rest split over the opponents in proportion to p(1 − p) at its current rating (`towerbench allocate`), each part committed as its own run with an explicit plan. In every run, in each matchup each bot draws a deck from the pool, in proportion to how often it was played in the replay set (`pool/deck_weights.json`; runs 1–4 drew uniformly, and each run's manifest records which); a matchup is two games on one seed, the second with the bots swapping seats (the decks stay on their seats) |
 | Seeds | commit-reveal: the SHA-256 of a secret salt and a future drand round are recorded before the run; seeds and deck draws come from the salt, the round's randomness and the matchup id (`towerbench/seeds.py`); the salt is published after the run |
-| Rating | Bradley-Terry maximum likelihood over all games, scale 400, base 10, a draw is half a win; anchored so Lily's IL (`lily-il-20261130`, `rules.ANCHOR_BOT`) sits at 1000 (mean 1000 only when no anchor is given); bootstrap confidence intervals |
+| Specialists | a specialist entry is a model with one fixed deck. Entries play only the frozen generalist board (never each other); the generalist always draws its deck as above, and in an entry's matchup game 1 swaps the bots together with their decks, so the entry keeps its deck on both seats. Each entry's rating is fitted against the frozen generalist ratings, which do not move (`towerbench rate-specialists`). Entry decks that are not in the pool are in `pool/entry_decks.json`. |
+| Rating | Bradley-Terry maximum likelihood over all games, scale 400, base 10, a draw is half a win; since 5 Dec 2026 with a weak prior N(mean, 400²) on every rating (worth under one game) and a pair cap (a pair with n games counts as min(n, 200) games), which moved runs 1–4 by at most 5 points; a bot with fewer than 200 games is provisional; anchored so Lily's IL (`lily-il-20261130`, `rules.ANCHOR_BOT`) sits at 1000 (mean 1000 only when no anchor is given); bootstrap confidence intervals |
 
 The rules are constants in `towerbench/rules.py` and `towerbench/schedule.py`.
 
@@ -52,6 +53,17 @@ python -m towerbench merge    --run-dir results/run1
 python -m towerbench rate     --runs results/run1 --out results/run1
 python -m towerbench reveal   --run-dir results/run1 --salt SECRET/run1.hex
 ```
+
+Placement of a new bot (or specialist entry) in two runs:
+
+```
+python -m towerbench commit   --run run5 --run-dir results/run5 --roster roster.json --plan sweep.json --salt-out SECRET/run5.hex
+  ... schedule, play, merge ...
+python -m towerbench allocate --runs results/run1 ... results/run5 --bot NEW --opponents A B C ... --matchups 76 --out place.json
+python -m towerbench commit   --run run6 --run-dir results/run6 --roster roster.json --plan place.json --salt-out SECRET/run6.hex
+```
+
+A plan is a JSON list of `[a, b, matchups]` with `a < b`. For a specialist entry add `--frozen ratings.json` to `allocate`, and rate with `python -m towerbench rate-specialists --runs ... --frozen ratings.json --out results/specialists`.
 
 Shards can run in separate processes or machines; each writes its own file and can be restarted.
 

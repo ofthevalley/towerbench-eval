@@ -1,0 +1,4 @@
+{
+  "note": "Decks of specialist entries that are not in pool/decks.json. Ids continue the pool's (201, 202, ...). Only the entry fixed to a deck ever plays it; deck draws come from the pool alone.",
+  "decks": []
+}
