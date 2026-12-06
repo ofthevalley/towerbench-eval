@@ -95,6 +95,8 @@ def cmd_commit(a):
         if unknown:
             sys.exit(f"pairs not in the roster: {sorted(unknown)}")
         pairs = [p for p in pairs if p in want]
+        if plan is not None:
+            plan = [x for x in plan if (x[0], x[1]) in want]
     replaces = None
     if a.replaces:
         if not a.replaces_bots:
@@ -106,6 +108,8 @@ def cmd_commit(a):
     if a.deck_draw == "usage":
         SC.load_weights(a.weights, len(SC.load_pool(a.pool)))
     pool_size = len(SC.load_pool(a.pool))
+    playing = {x for p in pairs for x in p}
+    fixed = {k: v for k, v in fixed.items() if k in playing}
     if fixed:
         if plan is None:
             plan = [[x, y, a.matchups] for x, y in pairs]
