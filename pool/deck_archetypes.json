@@ -1,0 +1,805 @@
+{
+ "note": "Archetype of each pool deck, by pool id: the deck's win condition, as the specialist decks (pool/specialist_decks.json) use it, so pool decks can be grouped and same-archetype pairings picked out. Kept apart from pool/decks.json, whose sha256 runs commit. Bridge-spam decks built around a heavy card are named after it (P.E.K.K.A, Mega Knight, Giant Skeleton). subarchetype is the finer name (null when there is none in use). First labelling 6 Dec 2026, to be reviewed.",
+ "archetypes": {
+  "1": {
+   "archetype": "Giant Skeleton",
+   "subarchetype": "Ram Giant Skeleton"
+  },
+  "2": {
+   "archetype": "Golem",
+   "subarchetype": null
+  },
+  "3": {
+   "archetype": "Hog",
+   "subarchetype": "Hog 2.6"
+  },
+  "4": {
+   "archetype": "Log Bait",
+   "subarchetype": null
+  },
+  "5": {
+   "archetype": "Graveyard",
+   "subarchetype": "Giant Graveyard"
+  },
+  "6": {
+   "archetype": "Lava Hound",
+   "subarchetype": "LavaLoon"
+  },
+  "7": {
+   "archetype": "Minion Giant",
+   "subarchetype": null
+  },
+  "8": {
+   "archetype": "Royal Hogs",
+   "subarchetype": "Royal Hogs EQ"
+  },
+  "9": {
+   "archetype": "Minion Giant",
+   "subarchetype": null
+  },
+  "10": {
+   "archetype": "Mortar",
+   "subarchetype": "Skeleton Barrel Mortar"
+  },
+  "11": {
+   "archetype": "Graveyard",
+   "subarchetype": "Poison Graveyard"
+  },
+  "12": {
+   "archetype": "X-Bow",
+   "subarchetype": null
+  },
+  "13": {
+   "archetype": "Royal Hogs",
+   "subarchetype": null
+  },
+  "14": {
+   "archetype": "Hog",
+   "subarchetype": "EQ Hog"
+  },
+  "15": {
+   "archetype": "Goblin Drill",
+   "subarchetype": null
+  },
+  "16": {
+   "archetype": "Royal Giant",
+   "subarchetype": null
+  },
+  "17": {
+   "archetype": "Hog",
+   "subarchetype": "EQ Hog"
+  },
+  "18": {
+   "archetype": "Golem",
+   "subarchetype": null
+  },
+  "19": {
+   "archetype": "Log Bait",
+   "subarchetype": null
+  },
+  "20": {
+   "archetype": "Electro Giant",
+   "subarchetype": null
+  },
+  "21": {
+   "archetype": "Sparky",
+   "subarchetype": "Giant Sparky"
+  },
+  "22": {
+   "archetype": "Golem",
+   "subarchetype": null
+  },
+  "23": {
+   "archetype": "Suspicious Bush",
+   "subarchetype": null
+  },
+  "24": {
+   "archetype": "Graveyard",
+   "subarchetype": "Poison Graveyard"
+  },
+  "25": {
+   "archetype": "Giant Skeleton",
+   "subarchetype": "Ram Giant Skeleton"
+  },
+  "26": {
+   "archetype": "P.E.K.K.A",
+   "subarchetype": "PEKKA Bridge Spam"
+  },
+  "27": {
+   "archetype": "P.E.K.K.A",
+   "subarchetype": "PEKKA Bridge Spam"
+  },
+  "28": {
+   "archetype": "Hog",
+   "subarchetype": "Hog Exenado"
+  },
+  "29": {
+   "archetype": "Graveyard",
+   "subarchetype": "Splashyard"
+  },
+  "30": {
+   "archetype": "Mortar",
+   "subarchetype": "Goblinstein Mortar"
+  },
+  "31": {
+   "archetype": "Giant",
+   "subarchetype": null
+  },
+  "32": {
+   "archetype": "Balloon",
+   "subarchetype": "Miner Balloon"
+  },
+  "33": {
+   "archetype": "Sparky",
+   "subarchetype": "Giant Sparky"
+  },
+  "34": {
+   "archetype": "Golem",
+   "subarchetype": null
+  },
+  "35": {
+   "archetype": "Three Musketeers",
+   "subarchetype": null
+  },
+  "36": {
+   "archetype": "Royal Hogs",
+   "subarchetype": "Royal Recruits Hogs"
+  },
+  "37": {
+   "archetype": "Log Bait",
+   "subarchetype": null
+  },
+  "38": {
+   "archetype": "Royal Hogs",
+   "subarchetype": null
+  },
+  "39": {
+   "archetype": "Graveyard",
+   "subarchetype": "Poison Graveyard"
+  },
+  "40": {
+   "archetype": "Balloon",
+   "subarchetype": "Freeze Balloon"
+  },
+  "41": {
+   "archetype": "Balloon",
+   "subarchetype": "Miner Balloon"
+  },
+  "42": {
+   "archetype": "Sparky",
+   "subarchetype": "Giant Sparky"
+  },
+  "43": {
+   "archetype": "Sparky",
+   "subarchetype": "Giant Sparky"
+  },
+  "44": {
+   "archetype": "Goblin Drill",
+   "subarchetype": null
+  },
+  "45": {
+   "archetype": "Electro Giant",
+   "subarchetype": null
+  },
+  "46": {
+   "archetype": "Golem",
+   "subarchetype": null
+  },
+  "47": {
+   "archetype": "X-Bow",
+   "subarchetype": null
+  },
+  "48": {
+   "archetype": "Mega Knight",
+   "subarchetype": "MK Ram Rider"
+  },
+  "49": {
+   "archetype": "Three Musketeers",
+   "subarchetype": null
+  },
+  "50": {
+   "archetype": "Mortar",
+   "subarchetype": "Skeleton Barrel Mortar"
+  },
+  "51": {
+   "archetype": "Mega Knight",
+   "subarchetype": null
+  },
+  "52": {
+   "archetype": "Minion Giant",
+   "subarchetype": null
+  },
+  "53": {
+   "archetype": "Lava Hound",
+   "subarchetype": null
+  },
+  "54": {
+   "archetype": "Sparky",
+   "subarchetype": "Giant Sparky"
+  },
+  "55": {
+   "archetype": "Lava Hound",
+   "subarchetype": "Lava Miner"
+  },
+  "56": {
+   "archetype": "Elixir Golem",
+   "subarchetype": null
+  },
+  "57": {
+   "archetype": "Sparky",
+   "subarchetype": "Goblin Giant Sparky"
+  },
+  "58": {
+   "archetype": "P.E.K.K.A",
+   "subarchetype": "PEKKA Bridge Spam"
+  },
+  "59": {
+   "archetype": "Golem",
+   "subarchetype": "Elixir Golem Golem"
+  },
+  "60": {
+   "archetype": "Bridge Spam",
+   "subarchetype": null
+  },
+  "61": {
+   "archetype": "Mortar",
+   "subarchetype": "Goblinstein Mortar"
+  },
+  "62": {
+   "archetype": "Log Bait",
+   "subarchetype": null
+  },
+  "63": {
+   "archetype": "Giant Skeleton",
+   "subarchetype": "Ram Giant Skeleton"
+  },
+  "64": {
+   "archetype": "Suspicious Bush",
+   "subarchetype": null
+  },
+  "65": {
+   "archetype": "Hog",
+   "subarchetype": "EQ Hog"
+  },
+  "66": {
+   "archetype": "Golem",
+   "subarchetype": "Elixir Golem Golem"
+  },
+  "67": {
+   "archetype": "Goblin Drill",
+   "subarchetype": null
+  },
+  "68": {
+   "archetype": "Giant Skeleton",
+   "subarchetype": "Ram Giant Skeleton"
+  },
+  "69": {
+   "archetype": "Goblin Drill",
+   "subarchetype": null
+  },
+  "70": {
+   "archetype": "Royal Hogs",
+   "subarchetype": "Royal Recruits Hogs"
+  },
+  "71": {
+   "archetype": "Graveyard",
+   "subarchetype": "Giant Graveyard"
+  },
+  "72": {
+   "archetype": "Log Bait",
+   "subarchetype": null
+  },
+  "73": {
+   "archetype": "Electro Giant",
+   "subarchetype": null
+  },
+  "74": {
+   "archetype": "P.E.K.K.A",
+   "subarchetype": "PEKKA Bridge Spam"
+  },
+  "75": {
+   "archetype": "Sparky",
+   "subarchetype": "Giant Sparky"
+  },
+  "76": {
+   "archetype": "Mortar",
+   "subarchetype": "Goblinstein Mortar"
+  },
+  "77": {
+   "archetype": "Minion Giant",
+   "subarchetype": null
+  },
+  "78": {
+   "archetype": "Goblin Drill",
+   "subarchetype": null
+  },
+  "79": {
+   "archetype": "Electro Giant",
+   "subarchetype": null
+  },
+  "80": {
+   "archetype": "Graveyard",
+   "subarchetype": "Giant Graveyard"
+  },
+  "81": {
+   "archetype": "Giant Skeleton",
+   "subarchetype": "Ram Giant Skeleton"
+  },
+  "82": {
+   "archetype": "Golem",
+   "subarchetype": "Elixir Golem Golem"
+  },
+  "83": {
+   "archetype": "Miner",
+   "subarchetype": "Rune Giant Miner"
+  },
+  "84": {
+   "archetype": "Royal Giant",
+   "subarchetype": null
+  },
+  "85": {
+   "archetype": "Graveyard",
+   "subarchetype": "Giant Graveyard"
+  },
+  "86": {
+   "archetype": "Golem",
+   "subarchetype": null
+  },
+  "87": {
+   "archetype": "Electro Giant",
+   "subarchetype": null
+  },
+  "88": {
+   "archetype": "Sparky",
+   "subarchetype": "Goblin Giant Sparky"
+  },
+  "89": {
+   "archetype": "Golem",
+   "subarchetype": null
+  },
+  "90": {
+   "archetype": "Mega Knight",
+   "subarchetype": null
+  },
+  "91": {
+   "archetype": "Sparky",
+   "subarchetype": "Giant Sparky"
+  },
+  "92": {
+   "archetype": "Hog",
+   "subarchetype": null
+  },
+  "93": {
+   "archetype": "Balloon",
+   "subarchetype": "Freeze Balloon"
+  },
+  "94": {
+   "archetype": "Golem",
+   "subarchetype": null
+  },
+  "95": {
+   "archetype": "Sparky",
+   "subarchetype": "Giant Sparky"
+  },
+  "96": {
+   "archetype": "Hog",
+   "subarchetype": "Hog Freeze"
+  },
+  "97": {
+   "archetype": "P.E.K.K.A",
+   "subarchetype": "PEKKA Ram Rider"
+  },
+  "98": {
+   "archetype": "Electro Giant",
+   "subarchetype": null
+  },
+  "99": {
+   "archetype": "Lava Hound",
+   "subarchetype": "LavaLoon"
+  },
+  "100": {
+   "archetype": "Elixir Golem",
+   "subarchetype": null
+  },
+  "101": {
+   "archetype": "Golem",
+   "subarchetype": null
+  },
+  "102": {
+   "archetype": "Balloon",
+   "subarchetype": "Freeze Balloon"
+  },
+  "103": {
+   "archetype": "Elixir Golem",
+   "subarchetype": null
+  },
+  "104": {
+   "archetype": "Giant",
+   "subarchetype": null
+  },
+  "105": {
+   "archetype": "P.E.K.K.A",
+   "subarchetype": "PEKKA Bridge Spam"
+  },
+  "106": {
+   "archetype": "X-Bow",
+   "subarchetype": null
+  },
+  "107": {
+   "archetype": "Sparky",
+   "subarchetype": "Giant Sparky"
+  },
+  "108": {
+   "archetype": "Mega Knight",
+   "subarchetype": null
+  },
+  "109": {
+   "archetype": "Graveyard",
+   "subarchetype": "Splashyard"
+  },
+  "110": {
+   "archetype": "Golem",
+   "subarchetype": null
+  },
+  "111": {
+   "archetype": "Log Bait",
+   "subarchetype": null
+  },
+  "112": {
+   "archetype": "Mortar",
+   "subarchetype": "Miner Mortar"
+  },
+  "113": {
+   "archetype": "Sparky",
+   "subarchetype": "Giant Sparky"
+  },
+  "114": {
+   "archetype": "Lava Hound",
+   "subarchetype": null
+  },
+  "115": {
+   "archetype": "Giant Skeleton",
+   "subarchetype": "Ram Giant Skeleton"
+  },
+  "116": {
+   "archetype": "Graveyard",
+   "subarchetype": "Freeze Graveyard"
+  },
+  "117": {
+   "archetype": "Graveyard",
+   "subarchetype": "Poison Graveyard"
+  },
+  "118": {
+   "archetype": "Royal Hogs",
+   "subarchetype": "Royal Hogs EQ"
+  },
+  "119": {
+   "archetype": "Lava Hound",
+   "subarchetype": "LavaLoon"
+  },
+  "120": {
+   "archetype": "Mortar",
+   "subarchetype": "Goblinstein Mortar"
+  },
+  "121": {
+   "archetype": "Lava Hound",
+   "subarchetype": null
+  },
+  "122": {
+   "archetype": "Royal Hogs",
+   "subarchetype": "Royal Recruits Hogs"
+  },
+  "123": {
+   "archetype": "Mortar",
+   "subarchetype": "Skeleton Barrel Mortar"
+  },
+  "124": {
+   "archetype": "Hog",
+   "subarchetype": "Hog 2.6"
+  },
+  "125": {
+   "archetype": "Log Bait",
+   "subarchetype": null
+  },
+  "126": {
+   "archetype": "Golem",
+   "subarchetype": null
+  },
+  "127": {
+   "archetype": "Sparky",
+   "subarchetype": "Giant Sparky"
+  },
+  "128": {
+   "archetype": "Hog",
+   "subarchetype": null
+  },
+  "129": {
+   "archetype": "Mortar",
+   "subarchetype": "Skeleton Barrel Mortar"
+  },
+  "130": {
+   "archetype": "Goblin Drill",
+   "subarchetype": null
+  },
+  "131": {
+   "archetype": "Giant Skeleton",
+   "subarchetype": "Ram Giant Skeleton"
+  },
+  "132": {
+   "archetype": "Goblin Drill",
+   "subarchetype": null
+  },
+  "133": {
+   "archetype": "Mega Knight",
+   "subarchetype": null
+  },
+  "134": {
+   "archetype": "X-Bow",
+   "subarchetype": null
+  },
+  "135": {
+   "archetype": "Hog",
+   "subarchetype": "Hog Freeze"
+  },
+  "136": {
+   "archetype": "P.E.K.K.A",
+   "subarchetype": "PEKKA Bridge Spam"
+  },
+  "137": {
+   "archetype": "Three Musketeers",
+   "subarchetype": "Royal Hogs Three Musketeers"
+  },
+  "138": {
+   "archetype": "Suspicious Bush",
+   "subarchetype": null
+  },
+  "139": {
+   "archetype": "Lava Hound",
+   "subarchetype": "LavaLoon"
+  },
+  "140": {
+   "archetype": "Sparky",
+   "subarchetype": "Giant Sparky"
+  },
+  "141": {
+   "archetype": "Golem",
+   "subarchetype": null
+  },
+  "142": {
+   "archetype": "Elixir Golem",
+   "subarchetype": null
+  },
+  "143": {
+   "archetype": "Golem",
+   "subarchetype": null
+  },
+  "144": {
+   "archetype": "Royal Hogs",
+   "subarchetype": null
+  },
+  "145": {
+   "archetype": "Mortar",
+   "subarchetype": "Skeleton Barrel Mortar"
+  },
+  "146": {
+   "archetype": "Log Bait",
+   "subarchetype": null
+  },
+  "147": {
+   "archetype": "P.E.K.K.A",
+   "subarchetype": "PEKKA Bridge Spam"
+  },
+  "148": {
+   "archetype": "Electro Giant",
+   "subarchetype": null
+  },
+  "149": {
+   "archetype": "Golem",
+   "subarchetype": null
+  },
+  "150": {
+   "archetype": "Lava Hound",
+   "subarchetype": "LavaLoon"
+  },
+  "151": {
+   "archetype": "Lava Hound",
+   "subarchetype": "LavaLoon"
+  },
+  "152": {
+   "archetype": "Sparky",
+   "subarchetype": "Giant Sparky"
+  },
+  "153": {
+   "archetype": "Electro Giant",
+   "subarchetype": null
+  },
+  "154": {
+   "archetype": "Hog",
+   "subarchetype": "EQ Hog"
+  },
+  "155": {
+   "archetype": "Golem",
+   "subarchetype": null
+  },
+  "156": {
+   "archetype": "Royal Recruits",
+   "subarchetype": null
+  },
+  "157": {
+   "archetype": "Balloon",
+   "subarchetype": "Miner Balloon"
+  },
+  "158": {
+   "archetype": "Graveyard",
+   "subarchetype": "Freeze Graveyard"
+  },
+  "159": {
+   "archetype": "Golem",
+   "subarchetype": null
+  },
+  "160": {
+   "archetype": "Giant Skeleton",
+   "subarchetype": "Ram Giant Skeleton"
+  },
+  "161": {
+   "archetype": "Graveyard",
+   "subarchetype": "Giant Graveyard"
+  },
+  "162": {
+   "archetype": "Control",
+   "subarchetype": null
+  },
+  "163": {
+   "archetype": "Royal Hogs",
+   "subarchetype": null
+  },
+  "164": {
+   "archetype": "Electro Giant",
+   "subarchetype": null
+  },
+  "165": {
+   "archetype": "Giant Skeleton",
+   "subarchetype": "Ram Giant Skeleton"
+  },
+  "166": {
+   "archetype": "Graveyard",
+   "subarchetype": "Giant Skeleton Graveyard"
+  },
+  "167": {
+   "archetype": "Goblin Drill",
+   "subarchetype": null
+  },
+  "168": {
+   "archetype": "Graveyard",
+   "subarchetype": "Splashyard"
+  },
+  "169": {
+   "archetype": "Suspicious Bush",
+   "subarchetype": null
+  },
+  "170": {
+   "archetype": "Mega Knight",
+   "subarchetype": null
+  },
+  "171": {
+   "archetype": "Elixir Golem",
+   "subarchetype": null
+  },
+  "172": {
+   "archetype": "Mega Knight",
+   "subarchetype": null
+  },
+  "173": {
+   "archetype": "Log Bait",
+   "subarchetype": null
+  },
+  "174": {
+   "archetype": "Mortar",
+   "subarchetype": "Skeleton Barrel Mortar"
+  },
+  "175": {
+   "archetype": "Royal Hogs",
+   "subarchetype": null
+  },
+  "176": {
+   "archetype": "Lava Hound",
+   "subarchetype": null
+  },
+  "177": {
+   "archetype": "Graveyard",
+   "subarchetype": "Splashyard"
+  },
+  "178": {
+   "archetype": "Suspicious Bush",
+   "subarchetype": null
+  },
+  "179": {
+   "archetype": "Royal Giant",
+   "subarchetype": null
+  },
+  "180": {
+   "archetype": "Graveyard",
+   "subarchetype": "Giant Graveyard"
+  },
+  "181": {
+   "archetype": "Log Bait",
+   "subarchetype": null
+  },
+  "182": {
+   "archetype": "Graveyard",
+   "subarchetype": "Giant Graveyard"
+  },
+  "183": {
+   "archetype": "Giant",
+   "subarchetype": "Double Prince Giant"
+  },
+  "184": {
+   "archetype": "Royal Hogs",
+   "subarchetype": null
+  },
+  "185": {
+   "archetype": "Lava Hound",
+   "subarchetype": "Lava Miner"
+  },
+  "186": {
+   "archetype": "Mega Knight",
+   "subarchetype": "MK Royal Hogs"
+  },
+  "187": {
+   "archetype": "Miner",
+   "subarchetype": "Rune Giant Miner"
+  },
+  "188": {
+   "archetype": "P.E.K.K.A",
+   "subarchetype": "PEKKA Bridge Spam"
+  },
+  "189": {
+   "archetype": "Hog",
+   "subarchetype": "Hog Freeze"
+  },
+  "190": {
+   "archetype": "Royal Hogs",
+   "subarchetype": "Royal Hogs EQ"
+  },
+  "191": {
+   "archetype": "Log Bait",
+   "subarchetype": null
+  },
+  "192": {
+   "archetype": "Hog",
+   "subarchetype": null
+  },
+  "193": {
+   "archetype": "Royal Hogs",
+   "subarchetype": null
+  },
+  "194": {
+   "archetype": "Giant Skeleton",
+   "subarchetype": "Ram Giant Skeleton"
+  },
+  "195": {
+   "archetype": "Royal Giant",
+   "subarchetype": null
+  },
+  "196": {
+   "archetype": "Log Bait",
+   "subarchetype": null
+  },
+  "197": {
+   "archetype": "Goblin Drill",
+   "subarchetype": null
+  },
+  "198": {
+   "archetype": "Graveyard",
+   "subarchetype": "Giant Skeleton Graveyard"
+  },
+  "199": {
+   "archetype": "Goblin Drill",
+   "subarchetype": null
+  },
+  "200": {
+   "archetype": "Royal Hogs",
+   "subarchetype": "Royal Recruits Hogs"
+  }
+ }
+}

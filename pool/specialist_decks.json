@@ -1,0 +1,165 @@
+{
+  "note": "Decks of specialist entries, by name. A specialist entry plays only its own deck; generalists draw from pool/decks.json alone. archetype is the deck's win condition as shown on the specialist board (decks with the same archetype share the label even when their cards differ); subarchetype is the finer name, kept for later. pool_deck, when set, is the pool deck with the same cards, forms and tower.",
+  "decks": {
+    "hog-2.6": {
+      "archetype": "Hog",
+      "subarchetype": "Hog 2.6",
+      "source": "the standard Hog 2.6 list, as pool deck 3",
+      "pool_deck": 3,
+      "cards": [
+        "Cannon (Evo)",
+        "Skeletons (Evo)",
+        "Musketeer (Hero)",
+        "Fireball",
+        "Hog Rider",
+        "Ice Golem",
+        "Ice Spirit",
+        "The Log"
+      ],
+      "tower": "Tower Princess",
+      "crforge": {
+        "cards": [
+          "Cannon",
+          "Skeletons",
+          "Musketeer",
+          "Fireball",
+          "HogRider",
+          "IceGolemite",
+          "IceSpirits",
+          "Log"
+        ],
+        "forms": [
+          "evo",
+          "evo",
+          "hero",
+          "normal",
+          "normal",
+          "normal",
+          "normal",
+          "normal"
+        ],
+        "tower": "King_PrincessTowers"
+      }
+    },
+    "minion-giant-bats-lightning": {
+      "archetype": "Minion Giant",
+      "subarchetype": null,
+      "source": "RoyaleFish H-minion-giant specialist deck, as pool deck 9",
+      "pool_deck": 9,
+      "cards": [
+        "Bats (Evo)",
+        "Cannon (Evo)",
+        "Ice Wizard (Hero)",
+        "Barbarian Barrel",
+        "Knight",
+        "Lightning",
+        "Minion Giant",
+        "Skeletons"
+      ],
+      "tower": "Tower Princess",
+      "crforge": {
+        "cards": [
+          "Bats",
+          "Cannon",
+          "IceWizard",
+          "BarbLog",
+          "Knight",
+          "Lightning",
+          "MinionGiant",
+          "Skeletons"
+        ],
+        "forms": [
+          "evo",
+          "evo",
+          "hero",
+          "normal",
+          "normal",
+          "normal",
+          "normal",
+          "normal"
+        ],
+        "tower": "King_PrincessTowers"
+      }
+    },
+    "giant-skeleton-ram-witch": {
+      "archetype": "Giant Skeleton",
+      "subarchetype": "Ram Giant Skeleton",
+      "source": "Buttercup's main deck (its Hugging Face listing), as pool deck 115",
+      "pool_deck": 115,
+      "cards": [
+        "Battle Ram (Evo)",
+        "Elite Barbarians (Evo)",
+        "Wizard (Hero)",
+        "Barbarian Barrel",
+        "Giant Skeleton",
+        "Mother Witch",
+        "Vines",
+        "Zappies"
+      ],
+      "tower": "Tower Princess",
+      "crforge": {
+        "cards": [
+          "BattleRam",
+          "AngryBarbarians",
+          "Wizard",
+          "BarbLog",
+          "GiantSkeleton",
+          "WitchMother",
+          "Vines",
+          "MiniSparkys"
+        ],
+        "forms": [
+          "evo",
+          "evo",
+          "hero",
+          "normal",
+          "normal",
+          "normal",
+          "normal",
+          "normal"
+        ],
+        "tower": "King_PrincessTowers"
+      }
+    },
+    "splashyard-poison-tornado": {
+      "archetype": "Graveyard",
+      "subarchetype": "Splashyard",
+      "pool_deck": null,
+      "source": "cr-rl-public main deck, cr_ai/configs/deck_graveyard.yaml (graveyard_poison) at commit 1e48facc; also the checkpoint cfg paths.deck. Not in eval/pool/decks.json (closest: 29, 109, 177, which differ in forms). Tower troop: the config's engine.tower_troop 'tower-princess'.",
+      "cards": [
+        "Baby Dragon (Evo)",
+        "Knight (Evo)",
+        "Tombstone (Hero)",
+        "Ice Wizard",
+        "Graveyard",
+        "Poison",
+        "Tornado",
+        "Barbarian Barrel"
+      ],
+      "tower": "Tower Princess",
+      "crforge": {
+        "cards": [
+          "BabyDragon",
+          "Knight",
+          "Tombstone",
+          "IceWizard",
+          "Graveyard",
+          "Poison",
+          "Tornado",
+          "BarbLog"
+        ],
+        "forms": [
+          "evo",
+          "evo",
+          "hero",
+          "normal",
+          "normal",
+          "normal",
+          "normal",
+          "normal"
+        ],
+        "tower": "King_PrincessTowers"
+      }
+    }
+  }
+}

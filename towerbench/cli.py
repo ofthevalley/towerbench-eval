@@ -78,7 +78,7 @@ def cmd_commit(a):
         sys.exit("manifest exists: a run is committed once")
     roster = json.loads(Path(a.roster).read_text(encoding="utf-8"))
     bots = [b["id"] for b in roster["bots"]]
-    fixed = {b["id"]: int(b["deck"]) for b in roster["bots"] if b.get("deck") is not None}
+    fixed = {b["id"]: b["deck"] for b in roster["bots"] if b.get("deck") is not None}
     plan = None
     if a.plan:
         plan = [[x, y, int(k)] for x, y, k in json.loads(Path(a.plan).read_text(encoding="utf-8"))]
@@ -113,10 +113,10 @@ def cmd_commit(a):
     if fixed:
         if plan is None:
             plan = [[x, y, a.matchups] for x, y in pairs]
-        all_decks = SC.load_decks(a.pool, a.entry_decks if any(d > pool_size for d in fixed.values()) else None)
-        bad = {k: d for k, d in fixed.items() if not 1 <= d <= len(all_decks)}
+        spec = SC.load_specialist_decks(a.specialist_decks, SC.load_pool(a.pool))
+        bad = {k: d for k, d in fixed.items() if not isinstance(d, str) or d not in spec}
         if bad:
-            sys.exit(f"fixed decks not found: {bad}")
+            sys.exit(f"specialist entries need a deck from {a.specialist_decks}: {bad}")
     if plan is not None:
         SC.build_plan(a.run, b"\0" * 32, "none", [tuple(x) for x in plan], pool_size, None, fixed)  # checks
     salt = S.new_salt()
@@ -162,10 +162,9 @@ def cmd_commit(a):
         "pairs": [list(p) for p in pairs],
         **({"plan": plan} if plan is not None else {}),
         **({"fixed_decks": fixed} if fixed else {}),
-        **({"entry_decks": {"file": "pool/entry_decks.json",
-                            "decks": [d for d in SC.load_decks(a.pool, a.entry_decks)[pool_size:]
-                                      if d["id"] in set(fixed.values())]}}
-           if fixed and any(d > pool_size for d in fixed.values()) else {}),
+        **({"specialist_decks": {"file": "pool/specialist_decks.json",
+                                 "decks": {k: spec[k] for k in sorted(set(fixed.values()))}}}
+           if fixed else {}),
         "after_runs": [Path(d).name for d in (a.after or [])],
         "replaces": replaces,
         "code_commit": _git_head(),
@@ -190,34 +189,35 @@ def _derive(m: dict, salt: bytes, drand: str, pool_size: int, weights) -> list:
     has one, else the round robin over its pairs."""
     if "plan" in m:
         return SC.build_plan(m["run"], salt, drand, [tuple(x) for x in m["plan"]], pool_size, weights,
-                             {k: int(v) for k, v in (m.get("fixed_decks") or {}).items()})
+                             {k: (v if isinstance(v, str) else int(v))
+                              for k, v in (m.get("fixed_decks") or {}).items()})
     bots = sorted({b for p in m["pairs"] for b in p})
     games = SC.build(m["run"], salt, drand, bots, pool_size, m["rules"]["matchups_per_pair"], weights=weights)
     return [g for g in games if list(g.pair) in m["pairs"]]
 
 
-def _entry_check(m: dict, entry_path) -> str | None:
-    """None when every entry deck the run committed (in its manifest) is unchanged in the entry
-    decks file (the file may have gained decks since), else what differs."""
-    committed = m.get("entry_decks")
+def _spec_check(m: dict, spec_path) -> str | None:
+    """None when every specialist deck the run committed (in its manifest) is unchanged in the
+    specialist decks file (the file may have gained decks since), else what differs."""
+    committed = m.get("specialist_decks")
     if committed is None:
         return None
-    data = json.loads(Path(entry_path).read_text(encoding="utf-8"))
-    have = {d["id"]: d for d in (data["decks"] if isinstance(data, dict) else data)}
-    for d in committed["decks"]:
-        if have.get(d["id"]) != d:
-            return f"entry deck {d['id']} differs from the committed one"
+    have = json.loads(Path(spec_path).read_text(encoding="utf-8"))["decks"]
+    for k, d in committed["decks"].items():
+        if have.get(k) != d:
+            return f"specialist deck {k} differs from the committed one"
     return None
 
 
-def _decks(m: dict, pool_path, entry_path) -> list[dict]:
-    """The decks a run plays: the pool, plus the entry decks when the run committed them."""
-    if m.get("entry_decks") is None:
-        return SC.load_pool(pool_path)
-    err = _entry_check(m, entry_path)
+def _decks(m: dict, pool_path, spec_path) -> "SC.Decks":
+    """The decks a run plays: the pool, plus the specialist decks the run committed."""
+    pool = SC.load_pool(pool_path)
+    if m.get("specialist_decks") is None:
+        return SC.Decks(pool)
+    err = _spec_check(m, spec_path)
     if err:
         sys.exit(err)
-    return SC.load_decks(pool_path, entry_path)
+    return SC.Decks(pool, m["specialist_decks"]["decks"])
 
 
 def cmd_schedule(a):
@@ -274,7 +274,7 @@ def cmd_play(a):
         games = out
     cost = {b["id"]: float(b.get("cost", 1.0)) for b in roster["bots"]}
     part = SC.shard(games, a.shards, cost)[a.shard]
-    pool = _decks(m, a.pool, a.entry_decks)
+    pool = _decks(m, a.pool, a.specialist_decks)
     from .runner import play
 
     res = play(part, roster, pool, a.install, a.tables, run_dir / "games" / f"{a.tag}-shard-{a.shard:03d}.jsonl",
@@ -394,14 +394,14 @@ def cmd_rate(a):
 
 
 def _summary_lines(rows: list[dict], deck_col: bool = False) -> list[str]:
-    head = "| bot | " + ("deck | " if deck_col else "") + "rating | games | wins | draws | losses | no result | score | late % |"
-    lines = [head, "|---|" + ("---|" if deck_col else "") + "---:|---:|---:|---:|---:|---:|---:|---:|"]
+    head = "| bot | " + ("archetype | deck | " if deck_col else "") + "rating | games | wins | draws | losses | no result | score | late % |"
+    lines = [head, "|---|" + ("---|---|" if deck_col else "") + "---:|---:|---:|---:|---:|---:|---:|---:|"]
     for r in rows:
         late = "n/a" if r["late_share"] is None else f"{100 * r['late_share']:.2f}"
         if r["over_late_limit"]:
             late += " (over)"
         prov = " (provisional)" if r.get("provisional") else ""
-        deck = f"{r.get('deck_name', '')} | " if deck_col else ""
+        deck = f"{r.get('archetype', '')} | {r.get('deck_name', '')} | " if deck_col else ""
         lines.append(f"| {r['name']}{prov} | {deck}{r['rating']:.0f} | {r['games']} | {r['wins']} | {r['draws']} | "
                      f"{r['losses']} | {r['no_result']} | {r['score']:.3f} | {late} |")
     over = [r["name"] for r in rows if r["over_late_limit"]]
@@ -420,14 +420,26 @@ def cmd_rate_specialists(a):
     frozen_doc = json.loads(Path(a.frozen).read_text(encoding="utf-8"))
     frozen = {k: float(v) for k, v in frozen_doc["ratings"].items()}
     records, names, replaced, _ = _load_records(a.runs)
-    decks = {}
+    spec = SC.load_specialist_decks(a.specialist_decks, SC.load_pool(a.pool))
+    by_pool = {}
+    for k, d in spec.items():
+        if d.get("pool_deck") is not None:
+            by_pool.setdefault(int(d["pool_deck"]), []).append(k)
     fixed = {}
     for d in a.runs:
         m = json.loads((Path(d) / "manifest.json").read_text(encoding="utf-8"))
-        fixed.update(m.get("fixed_decks") or {})
-        if fixed:
-            decks_list = _decks(m, a.pool, a.entry_decks)
-            decks.update({k: decks_list[int(v) - 1] for k, v in fixed.items()})
+        err = _spec_check(m, a.specialist_decks)
+        if err:
+            sys.exit(f"{Path(d).name}: {err}")
+        for k, v in (m.get("fixed_decks") or {}).items():
+            if not isinstance(v, str):  # runs before 6 Dec 2026 named a pool deck by its id
+                names = by_pool.get(int(v), [])
+                if len(names) != 1:
+                    sys.exit(f"{k}: pool deck {v} matches {len(names)} specialist decks")
+                v = names[0]
+            if fixed.get(k, v) != v:
+                sys.exit(f"{k} played two decks: {fixed[k]}, {v}")
+            fixed[k] = v
     prior_sd, pair_cap = _opt(a.prior_sd), _opt(a.pair_cap)
     entries = sorted(fixed)
     ratings = RT.fit_fixed(RT.outcomes(records), frozen, entries, prior_sd=prior_sd, pair_cap=pair_cap)
@@ -435,10 +447,11 @@ def cmd_rate_specialists(a):
     rows = RT.summary(mine, ratings)
     for r in rows:
         r["name"] = names.get(r["bot"], r["bot"])
-        dk = decks.get(r["bot"])
-        r["deck_id"] = int(fixed[r["bot"]])
+        dk = spec[fixed[r["bot"]]]
+        r["deck_name"] = fixed[r["bot"]]
+        r["archetype"] = dk["archetype"]
+        r["subarchetype"] = dk.get("subarchetype")
         r["deck"] = dk
-        r["deck_name"] = ", ".join(dk["cards"]) if dk else ""
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     _write_json(out / "specialist_ratings.json", {
@@ -480,7 +493,7 @@ def cmd_allocate(a):
 
 
 def _check_schedule(run_dir: Path, salt: bytes, pool_path, weights_path=None,
-                    entry_path=None) -> tuple[bool, str]:
+                    spec_path=None) -> tuple[bool, str]:
     m = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
     if S.commitment(salt) != m["salt_sha256"]:
         return False, "salt does not match the commitment"
@@ -498,8 +511,8 @@ def _check_schedule(run_dir: Path, salt: bytes, pool_path, weights_path=None,
     weights, err = _run_weights(m, weights_path, len(pool))
     if err:
         return False, err
-    if "entry_decks" in m:
-        err = "no entry decks file given" if entry_path is None else _entry_check(m, entry_path)
+    if "specialist_decks" in m:
+        err = "no specialist decks file given" if spec_path is None else _spec_check(m, spec_path)
         if err:
             return False, err
     want = {g.game: g.to_json() for g in _derive(m, salt, drand, len(pool), weights)}
@@ -518,7 +531,7 @@ def _check_schedule(run_dir: Path, salt: bytes, pool_path, weights_path=None,
 def cmd_reveal(a):
     run_dir = Path(a.run_dir)
     salt = bytes.fromhex(Path(a.salt).read_text(encoding="utf-8").strip())
-    ok, msg = _check_schedule(run_dir, salt, a.pool, a.weights, a.entry_decks)
+    ok, msg = _check_schedule(run_dir, salt, a.pool, a.weights, a.specialist_decks)
     if not ok:
         sys.exit(msg)
     (run_dir / "salt.txt").write_text(salt.hex() + "\n", encoding="utf-8")
@@ -528,7 +541,7 @@ def cmd_reveal(a):
 def cmd_verify(a):
     run_dir = Path(a.run_dir)
     salt = bytes.fromhex((run_dir / "salt.txt").read_text(encoding="utf-8").strip())
-    ok, msg = _check_schedule(run_dir, salt, a.pool, a.weights, a.entry_decks)
+    ok, msg = _check_schedule(run_dir, salt, a.pool, a.weights, a.specialist_decks)
     print(("OK: " if ok else "FAIL: ") + msg)
     sys.exit(0 if ok else 1)
 
@@ -542,7 +555,7 @@ def cmd_replay(a):
     m = json.loads((Path(a.run_dir) / "manifest.json").read_text(encoding="utf-8"))
     if a.games and a.games < len(recs):
         recs = random.Random(a.sample_seed).sample(recs, a.games)
-    res = check(recs, _decks(m, a.pool, a.entry_decks), a.install, a.tables, a.jvm_arg or [])
+    res = check(recs, _decks(m, a.pool, a.specialist_decks), a.install, a.tables, a.jvm_arg or [])
     bad = [r for r in res if not r["ok"]]
     print(json.dumps({"checked": len(res), "mismatched": len(bad), "examples": bad[:5]}, indent=1))
     sys.exit(1 if bad else 0)
@@ -554,7 +567,7 @@ def main(argv=None):
     here = Path(__file__).resolve().parent.parent
     pool_default = str(here / "pool" / "decks.json")
     weights_default = str(here / "pool" / "deck_weights.json")
-    entry_default = str(here / "pool" / "entry_decks.json")
+    spec_default = str(here / "pool" / "specialist_decks.json")
 
     c = sub.add_parser("commit")
     c.add_argument("--run", required=True)
@@ -578,8 +591,8 @@ def main(argv=None):
                         "uniform: every deck equally (runs 1-4)")
     c.add_argument("--weights", default=weights_default, help="deck weights for --deck-draw usage")
     c.add_argument("--plan", help="JSON list of [a, b, matchups] (a < b): play exactly these")
-    c.add_argument("--entry-decks", default=entry_default,
-                   help="decks of specialist entries that are not in the pool (ids continue the pool's)")
+    c.add_argument("--specialist-decks", default=spec_default,
+                   help="decks of specialist entries, by name, with their archetypes")
     c.set_defaults(fn=cmd_commit)
 
     c = sub.add_parser("schedule")
@@ -604,7 +617,7 @@ def main(argv=None):
     c.add_argument("--jvm-arg", action="append")
     c.add_argument("--no-deadline", action="store_true",
                    help="tests and checks only: time decisions but forfeit none (recorded per game)")
-    c.add_argument("--entry-decks", default=entry_default)
+    c.add_argument("--specialist-decks", default=spec_default)
     c.set_defaults(fn=cmd_play)
 
     c = sub.add_parser("merge")
@@ -627,7 +640,7 @@ def main(argv=None):
     c.add_argument("--frozen", required=True, help="ratings.json of the frozen generalist board")
     c.add_argument("--out", required=True)
     c.add_argument("--pool", default=pool_default)
-    c.add_argument("--entry-decks", default=entry_default)
+    c.add_argument("--specialist-decks", default=spec_default)
     c.add_argument("--prior-sd", default=str(R.PRIOR_SD))
     c.add_argument("--pair-cap", default=str(R.PAIR_CAP))
     c.set_defaults(fn=cmd_rate_specialists)
@@ -648,7 +661,8 @@ def main(argv=None):
             c.add_argument("--salt", required=True)
         c.add_argument("--pool", default=pool_default)
         c.add_argument("--weights", default=weights_default, help="used only if the run committed deck weights")
-        c.add_argument("--entry-decks", default=entry_default, help="used only if the run committed entry decks")
+        c.add_argument("--specialist-decks", default=spec_default,
+                   help="used only if the run committed specialist decks")
         c.set_defaults(fn=fn)
 
     c = sub.add_parser("replay")
@@ -658,7 +672,7 @@ def main(argv=None):
     c.add_argument("--tables", required=True)
     c.add_argument("--games", type=int, default=0)
     c.add_argument("--sample-seed", type=int, default=0)
-    c.add_argument("--entry-decks", default=entry_default)
+    c.add_argument("--specialist-decks", default=spec_default)
     c.add_argument("--jvm-arg", action="append")
     c.set_defaults(fn=cmd_replay)
 

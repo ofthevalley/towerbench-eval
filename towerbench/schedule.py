@@ -34,8 +34,9 @@ class GameSpec:
     seed: int
     seats: tuple[str, str]
     """bot id on seat 0 and seat 1"""
-    decks: tuple[int, int]
-    """pool deck id (1-based, as in the pool file) on seat 0 and seat 1"""
+    decks: tuple[int | str, int | str]
+    """deck on seat 0 and seat 1: a pool deck id (1-based, as in the pool file), or the name of a
+    specialist entry's deck (``pool/specialist_decks.json``)"""
 
     def to_json(self) -> dict:
         d = asdict(self)
@@ -100,25 +101,46 @@ def build(run: str, salt: bytes, drand: str, bots: list[str], pool_size: int,
     return games
 
 
-def load_decks(pool_path: str | Path, extra_path: str | Path | None = None) -> list[dict]:
-    """The pool decks, then the entry decks (decks of specialist entries that are not in the pool),
-    whose ids continue the pool's (201, 202, ...). Draws only ever come from the pool; an entry deck
-    is only ever played by the entry fixed to it."""
-    decks = load_pool(pool_path)
-    if extra_path is None:
-        return decks
-    data = json.loads(Path(extra_path).read_text(encoding="utf-8"))
-    extra = data["decks"] if isinstance(data, dict) else data
-    if [d["id"] for d in extra] != list(range(len(decks) + 1, len(decks) + len(extra) + 1)):
-        raise ValueError("entry deck ids must continue the pool's ids in order")
-    return decks + extra
+def load_specialist_decks(path: str | Path, pool: list[dict] | None = None) -> dict[str, dict]:
+    """The specialist decks of ``pool/specialist_decks.json``, by name. They are kept apart from the
+    pool: the pool is the fixed set generalists draw from, numbered 1..N; a specialist deck belongs
+    to the entries fixed to it, and there is no limit to how many there are. Each has an
+    ``archetype`` (the label the specialist board shows) and an optional ``subarchetype``; when
+    ``pool_deck`` is set, the deck must equal that pool deck (checked when ``pool`` is given)."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    decks = data["decks"]
+    for name, d in decks.items():
+        if not d.get("archetype"):
+            raise ValueError(f"specialist deck {name} has no archetype")
+        cf = d["crforge"]
+        if len(cf["cards"]) != 8 or len(cf["forms"]) != 8:
+            raise ValueError(f"specialist deck {name} does not have 8 cards")
+        if pool is not None and d.get("pool_deck") is not None:
+            if pool[d["pool_deck"] - 1]["crforge"] != cf:
+                raise ValueError(f"specialist deck {name} differs from pool deck {d['pool_deck']}")
+    return decks
+
+
+class Decks:
+    """The decks a run plays, by the reference a game records: an int is a pool deck id (1-based),
+    a str names a specialist deck."""
+
+    def __init__(self, pool: list[dict], specialist: dict[str, dict] | None = None):
+        self.pool = pool
+        self.specialist = specialist or {}
+
+    def __getitem__(self, ref) -> dict:
+        if isinstance(ref, str):
+            return self.specialist[ref]
+        return self.pool[int(ref) - 1]
 
 
 def build_plan(run: str, salt: bytes, drand: str, plan: list[tuple[str, str, int]], pool_size: int,
-               weights: list[int] | None = None, fixed: dict[str, int] | None = None) -> list[GameSpec]:
+               weights: list[int] | None = None, fixed: dict[str, int | str] | None = None) -> list[GameSpec]:
     """Games for an explicit plan: ``(a, b, n)`` plays ``n`` matchups of the pair ``a < b``.
 
-    ``fixed`` maps a specialist entry to its one deck (a deck id); that entry always plays it, and
+    ``fixed`` maps a specialist entry to its one deck (a specialist deck name; runs committed before
+    6 Dec 2026 used a pool deck id); that entry always plays it, and
     in its matchups game 1 swaps the bots *with* their decks, so the entry keeps its deck on both
     seats while the opponent keeps the deck it drew. Matchups without a fixed entry are as in
     ``build``: decks drawn per matchup (v1 uniform when ``weights`` is None, else v2 by usage) and
@@ -129,7 +151,7 @@ def build_plan(run: str, salt: bytes, drand: str, plan: list[tuple[str, str, int
 
     def deck(m: str, bot: str) -> int:
         if bot in fixed:
-            return int(fixed[bot])
+            return fixed[bot]
         if weights is None:
             return S.deck_index(salt, run, drand, m, bot, pool_size) + 1
         return S.deck_index_weighted(salt, run, drand, m, bot, weights) + 1

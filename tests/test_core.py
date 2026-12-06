@@ -75,11 +75,18 @@ def test_schedule_v1_unchanged_and_v2_weighted():
 
 def test_plan_fixed_deck_follows_entry():
     plan = [("a", "spec", 2), ("b", "spec", 1), ("a", "b", 1)]
-    games = SC.build_plan("r", b"k" * 32, "x", plan, 200, None, {"spec": 205})
+    games = SC.build_plan("r", b"k" * 32, "x", plan, 200, None, {"spec": "hog-2.6"})
     assert len(games) == 8
     for g in games:
         if "spec" in g.seats:
-            assert g.decks[g.seats.index("spec")] == 205
+            assert g.decks[g.seats.index("spec")] == "hog-2.6"
+        assert all(isinstance(d, int) for s, d in zip(g.seats, g.decks) if s != "spec")
+    # the opponents' draws do not depend on how the entry's deck is named (runs before 6 Dec
+    # 2026 named it by a pool id)
+    old = SC.build_plan("r", b"k" * 32, "x", plan, 200, None, {"spec": 3})
+    assert [g.seed for g in old] == [g.seed for g in games]
+    assert [[d for s, d in zip(g.seats, g.decks) if s != "spec"] for g in old] ==         [[d for s, d in zip(g.seats, g.decks) if s != "spec"] for g in games]
+    assert SC.GameSpec.from_json(games[0].to_json()) == games[0]
     # in a specialist pair game 1 swaps bots with their decks; the opponent keeps its draw
     g0, g1 = games[0], games[1]
     assert g0.seats == ("a", "spec") and g1.seats == ("spec", "a")
@@ -145,3 +152,32 @@ def test_fit_fixed_recovers_and_freezes():
     games += [("g1", "g2", 1.0)] * 10  # ignored: two frozen bots
     r = RT.fit_fixed(games, frozen, ["spec"], pair_cap=None)
     assert abs(r["spec"] - true) < 15
+
+
+def test_specialist_decks_apart_from_pool():
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    pool = SC.load_pool(root / "pool" / "decks.json")
+    spec = SC.load_specialist_decks(root / "pool" / "specialist_decks.json", pool)
+    assert spec and all(d["archetype"] for d in spec.values())
+    decks = SC.Decks(pool, spec)
+    assert decks[3] is pool[2]
+    for name, d in spec.items():
+        assert decks[name] is d
+        if d.get("pool_deck") is not None:  # same cards as the pool deck it names
+            assert decks[d["pool_deck"]]["crforge"] == d["crforge"]
+
+
+def test_pool_archetypes_cover_pool_and_agree_with_specialist_decks():
+    import json
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    pool = SC.load_pool(root / "pool" / "decks.json")
+    arch = json.loads((root / "pool" / "deck_archetypes.json").read_text(encoding="utf-8"))["archetypes"]
+    assert sorted(map(int, arch)) == list(range(1, len(pool) + 1))
+    assert all(a["archetype"] for a in arch.values())
+    spec = SC.load_specialist_decks(root / "pool" / "specialist_decks.json", pool)
+    for name, d in spec.items():
+        if d.get("pool_deck") is not None:
+            a = arch[str(d["pool_deck"])]
+            assert (d["archetype"], d.get("subarchetype")) == (a["archetype"], a["subarchetype"]), name
