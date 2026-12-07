@@ -324,9 +324,9 @@ def cmd_merge(a):
               f"manifest's ({want}), e.g. {odd[0]}")
 
 
-def _load_records(run_dirs) -> tuple[list[dict], dict, int, dict]:
-    """Games of the runs (minus games a later run replaces), bot names, the count left out, and
-    the replacement map."""
+def _load_records(run_dirs, exclude=()) -> tuple[list[dict], dict, int, dict]:
+    """Games of the runs (minus games a later run replaces, and games of the ``exclude`` bots, such
+    as a retired version), bot names, the count left out, and the replacement map."""
     records = []
     names = {}
     drop: dict[str, set] = {}
@@ -343,6 +343,11 @@ def _load_records(run_dirs) -> tuple[list[dict], dict, int, dict]:
         gone = drop.get(recs[0]["run"] if recs else None, set())
         keep = [r for r in recs if not (set(r["seats"]) & gone)]
         replaced += len(recs) - len(keep)
+        if exclude:
+            kept = [r for r in keep if not (set(r["seats"]) & set(exclude))]
+            if len(kept) < len(keep):
+                print(f"{Path(d).name}: {len(keep) - len(kept)} games of excluded bots left out")
+            keep = kept
         records += keep
     return records, names, replaced, drop
 
@@ -371,7 +376,7 @@ def _names(names: dict, path) -> dict:
 def cmd_rate(a):
     from . import rating as RT
 
-    records, names, replaced, drop = _load_records(a.runs)
+    records, names, replaced, drop = _load_records(a.runs, a.exclude or ())
     names = _names(names, a.names)
     if replaced:
         print(f"{replaced} games left out: replaced by a later run ({json.dumps({k: sorted(v) for k, v in drop.items()})})")
@@ -388,7 +393,8 @@ def cmd_rate(a):
         "model": _model_text(prior_sd, pair_cap), "prior_sd": prior_sd, "pair_cap": pair_cap,
         "scale": R.ELO_SCALE, "base": 10, "draw": 0.5, "mean": None if anchor else R.ELO_MEAN,
         "anchor": {"bot": anchor, "rating": a.anchor_rating} if anchor else None,
-        "runs": [Path(d).name for d in a.runs], "fitted_utc": _now(), "replaced_games_left_out": replaced,
+        "runs": [Path(d).name for d in a.runs], "excluded_bots": sorted(a.exclude or ()),
+        "fitted_utc": _now(), "replaced_games_left_out": replaced,
         "games_with_result": len(RT.outcomes(records)), "games": len(records),
         "ratings": {r["bot"]: r["rating"] for r in rows}})
     _write_json(out / "summary.json", rows)
@@ -428,7 +434,7 @@ def cmd_rate_specialists(a):
 
     frozen_doc = json.loads(Path(a.frozen).read_text(encoding="utf-8"))
     frozen = {k: float(v) for k, v in frozen_doc["ratings"].items()}
-    records, names, replaced, _ = _load_records(a.runs)
+    records, names, replaced, _ = _load_records(a.runs, a.exclude or ())
     names = _names(names, a.names)
     spec = SC.load_specialist_decks(a.specialist_decks, SC.load_pool(a.pool))
     by_pool = {}
@@ -447,6 +453,8 @@ def cmd_rate_specialists(a):
                 if len(match) != 1:
                     sys.exit(f"{k}: pool deck {v} matches {len(match)} specialist decks")
                 v = match[0]
+            if k in (a.exclude or ()):
+                continue
             if fixed.get(k, v) != v:
                 sys.exit(f"{k} played two decks: {fixed[k]}, {v}")
             fixed[k] = v
@@ -650,6 +658,7 @@ def main(argv=None):
     c.add_argument("--prior-sd", default=str(R.PRIOR_SD), help='prior sd in Elo, or "none" (runs 1-4 fit)')
     c.add_argument("--pair-cap", default=str(R.PAIR_CAP), help='games per pair counted at most, or "none"')
     c.add_argument("--names", help="JSON map of bot id to display name, over the manifests' names")
+    c.add_argument("--exclude", nargs="*", help="bot ids whose games are left out (e.g. a retired version)")
     c.set_defaults(fn=cmd_rate)
 
     c = sub.add_parser("rate-specialists")
@@ -662,6 +671,7 @@ def main(argv=None):
     c.add_argument("--pair-cap", default=str(R.PAIR_CAP))
     c.add_argument("--bootstrap", type=int, default=0, help="resamples for 95%% intervals (0: none)")
     c.add_argument("--names", help="JSON map of bot id to display name, over the manifests' names")
+    c.add_argument("--exclude", nargs="*", help="bot ids whose games are left out (e.g. a retired version)")
     c.set_defaults(fn=cmd_rate_specialists)
 
     c = sub.add_parser("allocate")

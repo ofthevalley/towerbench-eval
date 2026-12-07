@@ -39,8 +39,9 @@ pool/deck_archetypes.json  archetype of each pool deck
 pool/specialist_decks.json specialist entries' decks, by name, with archetypes
 results/<run>/  manifest, salt, drand beacon, schedule, ratings
 results/final/  the first board (runs 1-4, 3 Dec)
-results/board-20261206/  the generalist board of 6 Dec (runs 1-6), frozen for the specialists
-results/specialists/  specialist entries rated against that frozen board (runs 7-14)
+results/board-20261206/  the generalist board of 6 Dec (runs 1-6)
+results/board-20261207/  the generalist board of 7 Dec (runs 1-6, 15, 17, 18; Buttercup with its author's crforge adapter replaces buttercup-e8, whose games are left out with --exclude), frozen for the specialists
+results/specialists/  specialist entries rated against the 7 Dec frozen board (runs 7-18; the two Buttercup entries of runs 7-8 are replaced by the author's-adapter entries of runs 15, 17, 18)
 results/display_names.json  display names over the manifests' (Lily IL shows as Lily Baseline)
 tests/          checks that need no engine
 ```
