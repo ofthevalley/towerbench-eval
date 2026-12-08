@@ -160,6 +160,46 @@
         ],
         "tower": "King_PrincessTowers"
       }
+    },
+    "graveyard-furnace-hut": {
+      "archetype": "Graveyard",
+      "subarchetype": "Poison Graveyard",
+      "source": "Light Probe (axiomgitt) Graveyard specialist deck, as sent by its author; as pool deck 11",
+      "pool_deck": 11,
+      "cards": [
+        "Furnace (Evo)",
+        "Knight (Evo)",
+        "Ice Wizard (Hero)",
+        "Barbarian Barrel",
+        "Goblin Hut",
+        "Graveyard",
+        "Poison",
+        "Skeletons"
+      ],
+      "tower": "Tower Princess",
+      "crforge": {
+        "cards": [
+          "FirespiritHut",
+          "Knight",
+          "IceWizard",
+          "BarbLog",
+          "GoblinHut",
+          "Graveyard",
+          "Poison",
+          "Skeletons"
+        ],
+        "forms": [
+          "evo",
+          "evo",
+          "hero",
+          "normal",
+          "normal",
+          "normal",
+          "normal",
+          "normal"
+        ],
+        "tower": "King_PrincessTowers"
+      }
     }
   }
 }

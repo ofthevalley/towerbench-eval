@@ -99,6 +99,21 @@ def test_plan_fixed_deck_follows_entry():
     assert [h0, h1] == rr
 
 
+def test_plan_mirror_fixed_entries_meet():
+    plan = [("a", "b", 2)]
+    fixed = {"a": "hog-2.6", "b": "hog-alt"}
+    try:
+        SC.build_plan("r", b"k" * 32, "x", plan, 200, None, fixed)
+        raise AssertionError("two fixed entries met outside a mirror run")
+    except ValueError:
+        pass
+    games = SC.build_plan("r", b"k" * 32, "x", plan, 200, None, fixed, mirror=True)
+    assert len(games) == 4
+    for g in games:
+        assert g.decks == tuple(fixed[s] for s in g.seats)
+    assert games[1].seats == ("b", "a") and games[0].seed == games[1].seed
+
+
 def test_plan_rejects_two_entries_and_order():
     import pytest
     with pytest.raises(ValueError):

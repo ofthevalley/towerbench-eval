@@ -136,7 +136,8 @@ class Decks:
 
 
 def build_plan(run: str, salt: bytes, drand: str, plan: list[tuple[str, str, int]], pool_size: int,
-               weights: list[int] | None = None, fixed: dict[str, int | str] | None = None) -> list[GameSpec]:
+               weights: list[int] | None = None, fixed: dict[str, int | str] | None = None,
+               mirror: bool = False) -> list[GameSpec]:
     """Games for an explicit plan: ``(a, b, n)`` plays ``n`` matchups of the pair ``a < b``.
 
     ``fixed`` maps a specialist entry to its one deck (a specialist deck name; runs committed before
@@ -144,7 +145,9 @@ def build_plan(run: str, salt: bytes, drand: str, plan: list[tuple[str, str, int
     in its matchups game 1 swaps the bots *with* their decks, so the entry keeps its deck on both
     seats while the opponent keeps the deck it drew. Matchups without a fixed entry are as in
     ``build``: decks drawn per matchup (v1 uniform when ``weights`` is None, else v2 by usage) and
-    kept on their seats in game 1. Two fixed entries never meet."""
+    kept on their seats in game 1. Two fixed entries never meet, except in a ``mirror`` run (a mirror
+    leaderboard: every entry plays its own deck of one archetype, and both games of a matchup keep each
+    entry on its deck)."""
     fixed = fixed or {}
     if weights is not None and len(weights) != pool_size:
         raise ValueError("one weight per pool deck")
@@ -164,7 +167,7 @@ def build_plan(run: str, salt: bytes, drand: str, plan: list[tuple[str, str, int
         if (a, b) in seen:
             raise ValueError(f"plan pair {a}~{b} given twice")
         seen.add((a, b))
-        if a in fixed and b in fixed:
+        if a in fixed and b in fixed and not mirror:
             raise ValueError(f"two fixed-deck entries in one pair: {a}~{b}")
         follow = a in fixed or b in fixed
         for k in range(int(n)):

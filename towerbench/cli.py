@@ -117,8 +117,21 @@ def cmd_commit(a):
         bad = {k: d for k, d in fixed.items() if not isinstance(d, str) or d not in spec}
         if bad:
             sys.exit(f"specialist entries need a deck from {a.specialist_decks}: {bad}")
+    mirror = None
+    if a.mirror:
+        loose = sorted(playing - set(fixed))
+        if loose:
+            sys.exit(f"a mirror run fixes every entry's deck; no deck for {loose}")
+        arch = {k: (spec[d]["archetype"], spec[d].get("subarchetype")) for k, d in fixed.items()}
+        off = {k: v for k, v in arch.items() if a.mirror not in v}
+        if off:
+            sys.exit(f"mirror {a.mirror}: decks of another archetype {off}")
+        mirror = {"archetype": a.mirror,
+                  "rule": "every entry plays its own deck of this archetype (its own variant allowed); "
+                          "both games of a matchup keep each entry on its deck, the seats swap"}
     if plan is not None:
-        SC.build_plan(a.run, b"\0" * 32, "none", [tuple(x) for x in plan], pool_size, None, fixed)  # checks
+        SC.build_plan(a.run, b"\0" * 32, "none", [tuple(x) for x in plan], pool_size, None, fixed,
+                      mirror=mirror is not None)  # checks
     salt = S.new_salt()
     salt_path = Path(a.salt_out)
     if salt_path.exists():
@@ -162,6 +175,7 @@ def cmd_commit(a):
         "pairs": [list(p) for p in pairs],
         **({"plan": plan} if plan is not None else {}),
         **({"fixed_decks": fixed} if fixed else {}),
+        **({"mirror": mirror} if mirror else {}),
         **({"specialist_decks": {"file": "pool/specialist_decks.json",
                                  "decks": {k: spec[k] for k in sorted(set(fixed.values()))}}}
            if fixed else {}),
@@ -190,7 +204,8 @@ def _derive(m: dict, salt: bytes, drand: str, pool_size: int, weights) -> list:
     if "plan" in m:
         return SC.build_plan(m["run"], salt, drand, [tuple(x) for x in m["plan"]], pool_size, weights,
                              {k: (v if isinstance(v, str) else int(v))
-                              for k, v in (m.get("fixed_decks") or {}).items()})
+                              for k, v in (m.get("fixed_decks") or {}).items()},
+                             mirror=m.get("mirror") is not None)
     bots = sorted({b for p in m["pairs"] for b in p})
     games = SC.build(m["run"], salt, drand, bots, pool_size, m["rules"]["matchups_per_pair"], weights=weights)
     return [g for g in games if list(g.pair) in m["pairs"]]
@@ -617,6 +632,9 @@ def main(argv=None):
     c.add_argument("--plan", help="JSON list of [a, b, matchups] (a < b): play exactly these")
     c.add_argument("--specialist-decks", default=spec_default,
                    help="decks of specialist entries, by name, with their archetypes")
+    c.add_argument("--mirror", metavar="ARCHETYPE",
+                   help="a mirror-leaderboard run: every entry has a fixed deck of this archetype or "
+                        "subarchetype (e.g. 'Hog 2.6'), and fixed entries may meet")
     c.set_defaults(fn=cmd_commit)
 
     c = sub.add_parser("schedule")
