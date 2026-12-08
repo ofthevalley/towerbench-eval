@@ -163,7 +163,7 @@
     },
     "graveyard-furnace-hut": {
       "archetype": "Graveyard",
-      "subarchetype": "Poison Graveyard",
+      "subarchetype": "GY Poison",
       "source": "Light Probe (axiomgitt) Graveyard specialist deck, as sent by its author; as pool deck 11",
       "pool_deck": 11,
       "cards": [

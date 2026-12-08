@@ -43,7 +43,7 @@
   },
   "11": {
    "archetype": "Graveyard",
-   "subarchetype": "Poison Graveyard"
+   "subarchetype": "GY Poison"
   },
   "12": {
    "archetype": "X-Bow",
@@ -95,7 +95,7 @@
   },
   "24": {
    "archetype": "Graveyard",
-   "subarchetype": "Poison Graveyard"
+   "subarchetype": "GY Poison"
   },
   "25": {
    "archetype": "Giant Skeleton",
@@ -155,7 +155,7 @@
   },
   "39": {
    "archetype": "Graveyard",
-   "subarchetype": "Poison Graveyard"
+   "subarchetype": "GY Poison"
   },
   "40": {
    "archetype": "Balloon",
@@ -467,7 +467,7 @@
   },
   "117": {
    "archetype": "Graveyard",
-   "subarchetype": "Poison Graveyard"
+   "subarchetype": "GY Poison"
   },
   "118": {
    "archetype": "Royal Hogs",
