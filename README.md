@@ -42,7 +42,7 @@ results/<run>/  manifest, salt, drand beacon, schedule, ratings
 results/final/  the first board (runs 1-4, 3 Dec)
 results/board-20261206/  the generalist board of 6 Dec (runs 1-6)
 results/board-20261207/  the generalist board of 7 Dec (runs 1-6, 15, 17-20; Buttercup with its author's crforge adapter replaces buttercup-e8, and CrownZero is retired; both are left out with --exclude), frozen for the specialists
-results/board-20261208/  the generalist board of 8 Dec (the 7 Dec runs plus 24 and 26, extra games for the top and the overlapping middle), frozen for the specialists
+results/board-20261208/  the generalist board of 8 Dec (the 7 Dec runs plus 24, 26 and 28, extra games for the top and the overlapping middle), frozen for the specialists
 results/specialists/  specialist entries rated against the 8 Dec frozen board (runs 7-22, 24, 26; games against CrownZero left out; the two Buttercup entries of runs 7-8 are replaced by the author's-adapter entries of runs 15-21; run 22 places Light Probe)
 results/mirror/hog-2.6/  the Hog 2.6 mirror board (runs 23, 25, 27), Lily Baseline on Hog 2.6 fixed at 1000
 results/display_names.json  display names over the manifests' (Lily IL shows as Lily Baseline)
