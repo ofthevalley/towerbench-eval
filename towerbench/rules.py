@@ -11,6 +11,17 @@ DECISION_DEADLINE_MS = 250.0
 """real time: each decision is due within 250 ms of wall time (one decision interval), measured per
 bot, game and decision from the call that hands the bot its observation to the action it returns;
 a late decision is forfeited (the wait is applied, the late answer is dropped)"""
+CPU_DECISION_DEADLINE_MS = 2200.0
+"""CPU-only runs (since 9 Dec 2026): one dedicated CPU core per bot seat and no GPU; each decision is due
+within 2,200 ms on the reference core (Intel Core i7 11th gen, "Intel64 Family 6 Model 140"). That is the
+250 ms real-time deadline times the largest CPU-to-V100 slowdown measured on the board's GPU bots: at
+the 95th percentile of decision time, FirstLight Everlight 343 ms on the reference core vs 38.9 ms on a
+V100 (8.8x) and RoyaleFish v275 322 vs 40.7 ms (7.9x), so a bot that runs in real time on a V100 fits.
+On another CPU the deadline is scaled by that CPU's measured speed against the reference core
+(CPU_SPEED), and the run's manifest records the deadline it was played with."""
+CPU_SPEED = {"Intel64 Family 6 Model 140": 1.0, "Intel Core Processor (Haswell": 1.43}
+"""decision-time ratio of a CPU to the reference core: the median over the bots timed on both
+(Lily IL 1.41, Lily PPO 1.30, Buttercup v2 1.45, RoyaleFish 12M 1.62, ... ; runs 18-31)"""
 MAX_LATE_SHARE = 0.05
 """a bot that misses more than 5% of its deadlines over a run is not listed"""
 CARD_LEVEL = 11

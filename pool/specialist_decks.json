@@ -200,6 +200,46 @@
         ],
         "tower": "King_PrincessTowers"
       }
+    },
+    "golem-golemsmash": {
+      "archetype": "Golem",
+      "subarchetype": null,
+      "source": "GolemSmash's own deck (huggingface.co/willyy5/GolemSmash README); the cards and forms of pool deck 46 with Tower Princess instead of Royal Chef",
+      "pool_deck": null,
+      "cards": [
+        "Elite Barbarians (Evo)",
+        "Zap (Evo)",
+        "Mini P.E.K.K.A (Hero)",
+        "Bomber",
+        "Fireball",
+        "Golem",
+        "Night Witch",
+        "Phoenix"
+      ],
+      "tower": "Tower Princess",
+      "crforge": {
+        "cards": [
+          "AngryBarbarians",
+          "Zap",
+          "MiniPekka",
+          "Bomber",
+          "Fireball",
+          "Golem",
+          "DarkWitch",
+          "Phoenix"
+        ],
+        "forms": [
+          "evo",
+          "evo",
+          "hero",
+          "normal",
+          "normal",
+          "normal",
+          "normal",
+          "normal"
+        ],
+        "tower": "King_PrincessTowers"
+      }
     }
   }
 }

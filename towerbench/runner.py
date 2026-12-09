@@ -42,6 +42,7 @@ import numpy as np
 from . import rules as R
 from .bots import Game, make
 from .schedule import Decks, GameSpec
+from .view import BotView, PublicRegistry
 
 
 def ladder_config():
@@ -172,11 +173,18 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
         from crforge_env.fields import Registry
 
         registry = Registry.from_metadata(v.metadata["fields"])
-    bots = {}
+    bots, views = {}, {}
     for b in needed:
         t0 = time.time()
         bots[b] = make(entries[b]["factory"], entries[b].get("args"))
-        bots[b].bind(v, registry)
+        if entries[b].get("vocabulary") and entries[b]["vocabulary"] != v.data_version:
+            from .vocab import VocabRemap
+
+            bots[b] = VocabRemap(bots[b], entries[b]["vocabulary"])
+        view = BotView(v, fields=bool(entries[b].get("needs_fields")))
+        views[b] = view
+        reg = None if registry is None or not entries[b].get("needs_fields") else             PublicRegistry(registry, entries[b].get("hidden_reads", ()))
+        bots[b].bind(view, reg)
         log.write(f"[runner] bot {b} ready in {time.time() - t0:.1f} s\n")
     batch = {}
     for b in needed:
@@ -203,13 +211,18 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
                     [x[0] for x in setups[0]], [x[0] for x in setups[1]],
                     [x[1] for x in setups[0]], [x[1] for x in setups[1]],
                     [x[2] for x in setups[0]], [x[2] for x in setups[1]])
+            for b, view in views.items():  # each bot sees its own seats' rows only
+                view._clear()
+                own = [(i, seat) for i, g in enumerate(wave) for seat in (0, 1) if g.seats[seat] == b]
+                if own:
+                    view._fill(v.observations, v.masks, *map(np.array, zip(*own)))
             recs = []
             for i, g in enumerate(wave):
                 decks = (setups[0][i][0], setups[1][i][0])
                 slots = (setups[0][i][1], setups[1][i][1])
                 towers = (setups[0][i][2].towers, setups[1][i][2].towers)
                 for seat in (0, 1):
-                    bots[g.seats[seat]].begin(i, seat, Game(g.game, g.seed, seat, decks, slots, towers,
+                    bots[g.seats[seat]].begin(i, seat, Game(g.game, seat, decks, slots, towers,
                                                             seat_rng(g.seed, seat, g.seats[seat])))
                 recs.append({"actions": [[], []], "hashes": [], "illegal": [0, 0],
                              "bot_errors": [0, 0], "error_msgs": [], "t0": time.time(),
@@ -235,6 +248,7 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
                     if not len(e):
                         continue
                     e_all, st_all = e, np.concatenate(rows_s)
+                    views[b]._fill(v.observations, v.masks, e_all, st_all)  # before the clock starts
                     size = batch[b] or len(e_all)
                     for c in range(0, len(e_all), size):
                         e, st = e_all[c:c + size], st_all[c:c + size]

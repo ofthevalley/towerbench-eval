@@ -3,10 +3,12 @@
 A bot is an object made once per worker process by a factory named in the roster
 (``"package.module:function"``, called with the roster entry's ``args``). The runner then:
 
-1. calls ``bind(vector, registry)`` once, with the ``crforge_env.VectorBattle`` it plays on and the
-   field registry (``None`` unless some bot in the process has ``needs_fields``);
+1. calls ``bind(view, registry)`` once, with a :class:`towerbench.view.BotView` of the battles it plays
+   (its own seats' observations and masks, the static tables; never the battle itself) and, for a bot with
+   ``needs_fields``, a registry that refuses hidden fields its roster entry does not declare (``None`` otherwise);
 2. calls ``begin(env, seat, game)`` when a game starts on battle ``env`` with the bot on ``seat``;
-   ``game`` is a :class:`Game` (seed, both decks, both tower troops, a per-seat random generator);
+   ``game`` is a :class:`Game` (both decks, which the pairing deals openly, both tower troops, a per-seat
+   random generator; never the battle seed);
 3. each decision (every 5 ticks), calls ``act(envs, seats)`` once with every battle and seat the bot
    plays in that process, and takes one action per row (``int`` array). The bot reads only what its
    seat may see: ``vector.observations[env, seat]`` and ``vector.masks[env, seat]``, or, for a bot
@@ -40,7 +42,6 @@ import numpy as np
 @dataclass
 class Game:
     game: str
-    seed: int
     seat: int
     decks: tuple[list[str], list[str]]
     """crforge card row names, by seat"""
@@ -49,7 +50,8 @@ class Game:
     towers: tuple[str, str]
     """tower troop rows by seat"""
     rng: np.random.Generator = field(repr=False, default=None)
-    """this seat's own generator, seeded from the game seed, the seat and the bot id"""
+    """this seat's own generator, seeded from the game seed, the seat and the bot id (the seed itself is not
+    given: with it a bot could rebuild the battle and its draws)"""
 
 
 class Bot:

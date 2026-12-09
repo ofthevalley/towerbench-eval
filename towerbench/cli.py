@@ -164,14 +164,15 @@ def cmd_commit(a):
                   "deck_swap": ("game 1 keeps the decks on their seats and swaps the bots" if not fixed else
                                 "game 1 keeps the decks on their seats and swaps the bots; in a pair with a "
                                 "specialist entry (fixed deck), game 1 swaps the bots with their decks"),
-                  "decision_deadline_ms": None if a.no_deadline else R.DECISION_DEADLINE_MS,
+                  "decision_deadline_ms": None if a.no_deadline else (a.deadline_ms or R.DECISION_DEADLINE_MS),
                   "deadline_enforced": not a.no_deadline,
+                  **({"hardware": a.hardware} if a.hardware else {}),
                   "max_late_share": R.MAX_LATE_SHARE},
         "pool": {"file": "pool/decks.json", "sha256": _sha256_file(a.pool),
                  "size": len(SC.load_pool(a.pool)),
                  **({"weights": {"file": "pool/deck_weights.json", "sha256": _sha256_file(a.weights)}}
                     if a.deck_draw == "usage" else {})},
-        "bots": [{k: b[k] for k in ("id", "name", "public") if k in b} for b in roster["bots"]],
+        "bots": [{k: b[k] for k in ("id", "name", "public", "vocabulary", "hidden_reads") if k in b} for b in roster["bots"]],
         "pairs": [list(p) for p in pairs],
         **({"plan": plan} if plan is not None else {}),
         **({"fixed_decks": fixed} if fixed else {}),
@@ -417,7 +418,8 @@ def cmd_rate(a):
     (out / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
     if a.bootstrap:
-        ci = RT.bootstrap(records, a.bootstrap, anchor=anchor, anchor_rating=a.anchor_rating)
+        ci = RT.bootstrap(records, a.bootstrap, anchor=anchor, anchor_rating=a.anchor_rating,
+                          prior_sd=prior_sd, pair_cap=pair_cap)
         h2h = RT.head_to_head(records)
         _write_json(Path(a.notes_out or out / "notes_ci.json"), {"bootstrap_95": ci, "head_to_head": h2h})
         print(json.dumps(ci, indent=1))
@@ -436,7 +438,8 @@ def _summary_lines(rows: list[dict], deck_col: bool = False) -> list[str]:
                      f"{r['losses']} | {r['no_result']} | {r['score']:.3f} | {late} |")
     over = [r["name"] for r in rows if r["over_late_limit"]]
     lines.append("")
-    lines.append(f"late %: decisions forfeited for missing the {R.DECISION_DEADLINE_MS:g} ms deadline, "
+    lines.append(f"late %: decisions forfeited for missing the run's deadline ({R.DECISION_DEADLINE_MS:g} ms on GPU "
+                 f"hardware; {R.CPU_DECISION_DEADLINE_MS:g} ms on the reference core in CPU-only runs), "
                  f"in games played with it enforced (n/a: none). Over {100 * R.MAX_LATE_SHARE:g}%: "
                  f"not listed. Over: {', '.join(over) if over else 'none'}. Provisional: under "
                  f"{R.PLACEMENT_GAMES} games with a result.")
@@ -476,7 +479,8 @@ def cmd_rate_specialists(a):
     prior_sd, pair_cap = _opt(a.prior_sd), _opt(a.pair_cap)
     entries = sorted(fixed)
     ratings = RT.fit_fixed(RT.outcomes(records), frozen, entries, prior_sd=prior_sd, pair_cap=pair_cap)
-    mine = [r for r in records if set(r["seats"]) & set(entries)]
+    # the games the fit uses: an entry against a frozen bot (games with retired or unrated bots are not counted)
+    mine = [r for r in records if any(x in entries and y in frozen for x, y in (r["seats"], r["seats"][::-1]))]
     rows = RT.summary(mine, ratings)
     ci = (RT.bootstrap_fixed(mine, frozen, entries, a.bootstrap, prior_sd=prior_sd, pair_cap=pair_cap)
           if a.bootstrap else {})
@@ -620,6 +624,11 @@ def main(argv=None):
     c.add_argument("--no-drand", action="store_true")
     c.add_argument("--no-deadline", action="store_true",
                    help="tests only: commit a run with no per-decision deadline (recorded in the manifest)")
+    c.add_argument("--deadline-ms", type=float, default=None,
+                   help="the run's decision deadline in ms (default rules.DECISION_DEADLINE_MS, 250); CPU-only "
+                        "runs use rules.CPU_DECISION_DEADLINE_MS scaled by rules.CPU_SPEED of the machine")
+    c.add_argument("--hardware", default=None,
+                   help="the run's hardware rule as stated in the manifest, e.g. 'CPU only: one core per seat'")
     c.add_argument("--pairs", nargs="*", help="only these pairs (a~b) of the roster's bots")
     c.add_argument("--replaces", nargs="*",
                    help="earlier run dirs whose games of --replaces-bots this run replays (rate drops them)")

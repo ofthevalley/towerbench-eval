@@ -87,7 +87,7 @@ class Timed(Bot):
         self.sleep, self.per_row = sleep, per_row
 
     def act(self, envs, seats):
-        ticks = self.vector.infos[envs, 0]
+        ticks = self.vector.observations[envs, seats, 1]  # the toy observation holds the tick
         if self.sleep and int(ticks[0]) in SLOW_TICKS:
             time.sleep(self.sleep)
         if self.per_row:
@@ -206,7 +206,7 @@ def test_summary_late_share():
 def make_slow_first():
     class SlowFirst(Timed):
         def act(self, envs, seats):
-            if int(self.vector.infos[envs[0], 0]) == 0:
+            if int(self.vector.observations[envs[0], seats[0], 1]) == 0:
                 time.sleep(0.3)
             return super().act(envs, seats)
     return SlowFirst()
