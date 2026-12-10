@@ -12,3 +12,4 @@ results/*/games.jsonl
 results/**/games/
 results/**/games.jsonl
 results/**/games-*.jsonl
+results/

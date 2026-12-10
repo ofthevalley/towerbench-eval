@@ -6,7 +6,7 @@ TowerBench plays public checkpoints from different projects against each other i
 
 TowerBench 是皇室战争模拟器 crforge 中开源 AI 的 Elo 评分排行榜；本仓库是它的对局与评分代码。
 
-It holds the match runner, the seed and schedule derivation, the rating fit, the bot interface, the deck pool, and the results of each run. It does not hold game tables, game files or model weights.
+It holds the match runner, the seed and schedule derivation, the rating fit, the bot interface and the deck pool. It does not hold run data (ratings, results, game records), game tables or model weights; the leaderboard is at https://ofthevalley.cc/towerbench/.
 
 ## Rules
 
@@ -38,14 +38,6 @@ towerbench/
 pool/decks.json the deck pool
 pool/deck_archetypes.json  archetype of each pool deck
 pool/specialist_decks.json specialist entries' decks, by name, with archetypes
-results/<run>/  manifest, salt, drand beacon, schedule, ratings
-results/final/  the first board (runs 1-4, 3 Dec)
-results/board-20261206/  the generalist board of 6 Dec (runs 1-6)
-results/board-20261207/  the generalist board of 7 Dec (runs 1-6, 15, 17-20; Buttercup with its author's crforge adapter replaces buttercup-e8, and CrownZero is retired; both are left out with --exclude), frozen for the specialists
-results/board-20261208/  the generalist board of 8 Dec (the 7 Dec runs plus 24, 26 and 28-31, extra games for the top and the overlapping middle), frozen for the specialists
-results/specialists/  specialist entries rated against the 8 Dec frozen board (runs 7-22, 24, 26; games against CrownZero left out; the two Buttercup entries of runs 7-8 are replaced by the author's-adapter entries of runs 15-21; run 22 places Light Probe)
-results/mirror/hog-2.6/  the Hog 2.6 mirror board (runs 23, 25, 27), Lily Baseline on Hog 2.6 fixed at 1000
-results/display_names.json  display names over the manifests' (Lily IL shows as Lily Baseline)
 tests/          checks that need no engine
 ```
 
@@ -104,7 +96,7 @@ Timing: each `act` call is timed on the wall clock and every row in it is charge
 
 ## Game records
 
-Game records are not published in this repository; they are available on request. Each run's `games.jsonl` has one line per game: run, game and matchup ids, seed, bots and decks by seat, tower troops, result (`seat0`, `seat1`, `draw` or `none`), crowns, end tick, faults, illegal actions and bot errors by seat, the decision deadline in force (`deadline_ms`), and by seat the number of decisions, the number forfeited as late (`late`) and the mean, 95th percentile and maximum decision time in ms (`latency_ms`) over the timed decisions, the untimed first decision's time (`warmup_ms`), the hardware (`hardware`), the engine pins, every non-wait action with its tick, and the observation hashes.
+Run data and game records are not published in this repository. Each run's `games.jsonl` has one line per game: run, game and matchup ids, seed, bots and decks by seat, tower troops, result (`seat0`, `seat1`, `draw` or `none`), crowns, end tick, faults, illegal actions and bot errors by seat, the decision deadline in force (`deadline_ms`), and by seat the number of decisions, the number forfeited as late (`late`) and the mean, 95th percentile and maximum decision time in ms (`latency_ms`) over the timed decisions, the untimed first decision's time (`warmup_ms`), the hardware (`hardware`), the engine pins, every non-wait action with its tick, and the observation hashes.
 
 ## Submitting a bot
 
