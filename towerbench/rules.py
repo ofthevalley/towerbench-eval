@@ -10,7 +10,8 @@ DECISION_TICKS = 5
 DECISION_DEADLINE_MS = 250.0
 """real time: each decision is due within 250 ms of wall time (one decision interval), measured per
 bot, game and decision from the call that hands the bot its observation to the action it returns;
-a late decision is forfeited (the wait is applied, the late answer is dropped)"""
+a late decision is forfeited (the wait is applied, the late answer is dropped). The rule of the GPU runs
+(runs 2-31, before 9 Dec 2026); CPU-only runs use CPU_DECISION_DEADLINE_MS below."""
 CPU_DECISION_DEADLINE_MS = 2200.0
 """CPU-only runs (since 9 Dec 2026): one dedicated CPU core per bot seat and no GPU; each decision is due
 within 2,200 ms on the reference core (Intel Core i7 11th gen, "Intel64 Family 6 Model 140"). That is the

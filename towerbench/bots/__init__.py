@@ -19,7 +19,9 @@ An exception in ``act`` makes every row of that call wait for that decision (cou
 error in the game record). A bot never sees the other seat's observation, and the runner never
 looks ahead or gives a bot extra time: one call, one action, every decision.
 
-Real time: each call must return within ``rules.DECISION_DEADLINE_MS`` (250 ms) of wall time. Every
+Real time: each call must return within the run's decision deadline (its manifest's
+``rules.decision_deadline_ms``): since 9 Dec 2026, CPU only, ``rules.CPU_DECISION_DEADLINE_MS`` (2,200 ms on the
+reference core, scaled by ``rules.CPU_SPEED``); before that, ``rules.DECISION_DEADLINE_MS`` (250 ms, with a GPU). Every
 row of a call is charged the whole call, and a late call is forfeited: all its rows wait and its
 answer is dropped. The bot is not told; it sees the wait in its next observation. A bot that batches
 games (one GPU forward for all rows) must fit the whole batch in the limit; one that works row by
