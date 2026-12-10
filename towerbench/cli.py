@@ -31,6 +31,24 @@ def _sha256_file(path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+POOL_DIR = Path(__file__).resolve().parent.parent / "pool"
+
+
+def _run_pool(m: dict, given=None) -> str:
+    """The pool file a run committed. ``--pool`` when given (checked against the manifest by
+    verify); otherwise the file in ``pool/`` whose sha256 the manifest recorded. The manifest pins
+    the file by hash, so every run finds its own pool: runs 1-51 committed what is now
+    ``pool/decks-v1.json`` (it was ``pool/decks.json`` until 10 Dec 2026), later runs the
+    ``pool/decks.json`` of their day."""
+    if given:
+        return given
+    want = m["pool"]["sha256"]
+    for p in [POOL_DIR / Path(m["pool"]["file"]).name, *sorted(POOL_DIR.glob("decks*.json"))]:
+        if p.exists() and _sha256_file(p) == want:
+            return str(p)
+    sys.exit(f"no pool file in {POOL_DIR} has the run's committed sha256 {want[:16]}")
+
+
 def _read_jsonl(path) -> list[dict]:
     return [json.loads(x) for x in Path(path).read_text(encoding="utf-8").splitlines() if x.strip()]
 
@@ -168,7 +186,7 @@ def cmd_commit(a):
                   "deadline_enforced": not a.no_deadline,
                   **({"hardware": a.hardware} if a.hardware else {}),
                   "max_late_share": R.MAX_LATE_SHARE},
-        "pool": {"file": "pool/decks.json", "sha256": _sha256_file(a.pool),
+        "pool": {"file": f"pool/{Path(a.pool).name}", "sha256": _sha256_file(a.pool),
                  "size": len(SC.load_pool(a.pool)),
                  **({"weights": {"file": "pool/deck_weights.json", "sha256": _sha256_file(a.weights)}}
                     if a.deck_draw == "usage" else {})},
@@ -227,7 +245,7 @@ def _spec_check(m: dict, spec_path) -> str | None:
 
 def _decks(m: dict, pool_path, spec_path) -> "SC.Decks":
     """The decks a run plays: the pool, plus the specialist decks the run committed."""
-    pool = SC.load_pool(pool_path)
+    pool = SC.load_pool(_run_pool(m, pool_path))
     if m.get("specialist_decks") is None:
         return SC.Decks(pool)
     err = _spec_check(m, spec_path)
@@ -248,7 +266,7 @@ def cmd_schedule(a):
         drand = beacon["randomness"]
     else:
         drand = "none"
-    pool = SC.load_pool(a.pool)
+    pool = SC.load_pool(_run_pool(m, a.pool))
     weights, err = _run_weights(m, a.weights, len(pool))
     if err:
         sys.exit(err)
@@ -548,6 +566,7 @@ def _check_schedule(run_dir: Path, salt: bytes, pool_path, weights_path=None,
         if hashlib.sha256(bytes.fromhex(beacon["signature"])).hexdigest() != beacon["randomness"]:
             return False, "drand randomness is not sha256(signature)"
         drand = beacon["randomness"]
+    pool_path = _run_pool(m, pool_path)
     pool = SC.load_pool(pool_path)
     if _sha256_file(pool_path) != m["pool"]["sha256"]:
         return False, "pool file differs from the committed one"
@@ -649,14 +668,16 @@ def main(argv=None):
     c = sub.add_parser("schedule")
     c.add_argument("--run-dir", required=True)
     c.add_argument("--salt", required=True)
-    c.add_argument("--pool", default=pool_default)
+    c.add_argument("--pool", default=None,
+                       help="default: the file in pool/ with the sha256 the run committed")
     c.add_argument("--weights", default=weights_default, help="used only if the run committed deck weights")
     c.set_defaults(fn=cmd_schedule)
 
     c = sub.add_parser("play")
     c.add_argument("--run-dir", required=True)
     c.add_argument("--roster", required=True)
-    c.add_argument("--pool", default=pool_default)
+    c.add_argument("--pool", default=None,
+                       help="default: the file in pool/ with the sha256 the run committed")
     c.add_argument("--install", required=True)
     c.add_argument("--tables", required=True)
     c.add_argument("--shard", type=int, default=0)
@@ -715,7 +736,8 @@ def main(argv=None):
         c.add_argument("--run-dir", required=True)
         if name == "reveal":
             c.add_argument("--salt", required=True)
-        c.add_argument("--pool", default=pool_default)
+        c.add_argument("--pool", default=None,
+                           help="default: the file in pool/ with the sha256 the run committed")
         c.add_argument("--weights", default=weights_default, help="used only if the run committed deck weights")
         c.add_argument("--specialist-decks", default=spec_default,
                    help="used only if the run committed specialist decks")
@@ -723,7 +745,8 @@ def main(argv=None):
 
     c = sub.add_parser("replay")
     c.add_argument("--run-dir", required=True)
-    c.add_argument("--pool", default=pool_default)
+    c.add_argument("--pool", default=None,
+                       help="default: the file in pool/ with the sha256 the run committed")
     c.add_argument("--install", required=True)
     c.add_argument("--tables", required=True)
     c.add_argument("--games", type=int, default=0)

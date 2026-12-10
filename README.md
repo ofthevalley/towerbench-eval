@@ -35,7 +35,8 @@ towerbench/
   rating.py     Bradley-Terry fit, per-bot summary, bootstrap intervals
   bots/         the bot interface, crforge's ScriptedBot, clash-ai networks
   cli.py        python -m towerbench <command>
-pool/decks.json the deck pool
+pool/decks.json the deck pool: per deck the card names, their forms (normal, evo, hero), the tower troop, and the crforge rows
+pool/decks-v1.json the same 200 decks in the first layout (form folded into the card name, "Battle Ram (Evo)"), kept unchanged because runs 1-51 committed it
 pool/deck_archetypes.json  archetype of each pool deck
 pool/specialist_decks.json specialist entries' decks, by name, with archetypes
 tests/          checks that need no engine
@@ -82,7 +83,7 @@ python -m towerbench replay --run-dir results/run1 --install <env install> --tab
 
 `play --no-deadline` (and `commit --no-deadline`) times the decisions but forfeits none; it is for tests and checks only, and is recorded per game (`deadline_ms: null`) and in the manifest (`rules.decision_deadline_ms`, `rules.deadline_enforced`). A run committed before the deadline existed (such as run 1) has no `decision_deadline_ms` in its manifest and is played without one.
 
-`verify` checks the salt against its hash, the drand beacon, the pool file, and that every game's seed, seats and decks follow from them. `replay` replays games from their recorded actions alone, with no bots, and compares the observation hashes (every 100 ticks and at the end), the end tick and the crowns. A forfeited decision is recorded as the wait that was applied, so replay needs nothing more.
+`verify` checks the salt against its hash, the drand beacon, the pool file (each manifest pins its pool file by sha256, and the commands find it in `pool/` by that hash unless `--pool` is given), and that every game's seed, seats and decks follow from them. `replay` replays games from their recorded actions alone, with no bots, and compares the observation hashes (every 100 ticks and at the end), the end tick and the crowns. A forfeited decision is recorded as the wait that was applied, so replay needs nothing more.
 
 ## Bot interface
 

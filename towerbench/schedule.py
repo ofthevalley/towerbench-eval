@@ -55,7 +55,18 @@ def load_pool(path: str | Path) -> list[dict]:
     ids = [d["id"] for d in decks]
     if ids != list(range(1, len(decks) + 1)):
         raise ValueError("pool deck ids must be 1..N in order")
-    return decks
+    return [_engine_deck(d) for d in decks]
+
+
+def _engine_deck(d: dict) -> dict:
+    """A pool deck with everything crforge needs in ``d["crforge"]``: card rows, forms, tower.
+    ``pool/decks.json`` (since 10 Dec 2026) keeps the forms once, beside the plain card names;
+    ``pool/decks-v1.json`` (runs 1-51) folded the form into the display names ("Battle Ram (Evo)")
+    and kept the forms in the crforge block."""
+    cf = d["crforge"]
+    if "forms" in cf:
+        return d
+    return {**d, "crforge": {"cards": cf["cards"], "forms": d["forms"], "tower": cf["tower"]}}
 
 
 def pairs_of(bots: list[str], exclude_pairs: set[tuple[str, str]] = frozenset()) -> list[tuple[str, str]]:
