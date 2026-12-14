@@ -4,7 +4,7 @@ The code that plays and rates [TowerBench](https://ofthevalley.cc/towerbench/), 
 
 TowerBench plays public checkpoints from different projects against each other in one frozen engine, so their results can be compared on one scale. Every game runs in the simulator; nothing touches the real game or any account. Seeds are fixed by commit-reveal before each run, and every game replays bit for bit from its recorded actions. Leaderboard: https://ofthevalley.cc/towerbench/ (Chinese: https://ofthevalley.cc/towerbench/zh/)
 
-It holds the match runner, the seed and schedule derivation, the rating fit, the bot interface and the deck pool. It does not hold run data (ratings, results, game records), game tables or model weights; the leaderboard is at https://ofthevalley.cc/towerbench/.
+It holds the match runner, the seed and schedule derivation, the rating fits (Bradley-Terry for Season 89, the cell rating for Season 90), the adaptive scheduler, the bot interface and the deck pool. It does not hold run data (ratings, results, game records), game tables or model weights; the leaderboard is at https://ofthevalley.cc/towerbench/.
 
 ## Rules
 
@@ -70,6 +70,44 @@ Shards can run in separate processes or machines; each writes its own file and c
 To add bots later, commit a new run with `--after results/run1`: it schedules only the pairs that include a new bot, with its own salt and drand round. Then rate over all runs (`--runs results/run1 results/run2`).
 
 `rate` writes `ratings.json`, `summary.json` and `summary.md`. The summary has each bot's late share (`late %`: forfeited decisions over decisions, in games played with the deadline enforced; `n/a` when there are none) and marks a bot over 5% `(over)`; such a bot is left off the published list.
+
+## Cell rating (Season 90 boards)
+
+The Overall and per-deck boards of Season 90 rate every (model, deck) cell, as described in the [technical report](https://ofthevalley.cc/blog/towerbench-eval/) ([PDF](https://ofthevalley.cc/assets/papers/towerbench-eval.pdf)). The code is in three modules:
+
+```
+towerbench/
+  cellfit.py    the model: how well a model plays a deck, how well it does against a deck, and a
+                deck matchup term shared by all models; win rates against the field; Elo display
+  topp.py       the joint top-3 test of every board, the seed pass and the adaptive batch planner
+  cells.py      the loop: cells-plan, cells-play, cells-report
+pool/cells/season90.json   the evaluation set: the models, one card list per archetype, engine
+                and data version, Baseline, prior scales and scheduler settings
+tests/test_cells.py
+```
+
+No data ships with the code: no game records, results or deck usage. You play your own games, and you supply the decks' meta shares from your own usage data as a JSON file `{deck slug: share}` passed with `--shares` to all three commands (without it every deck weighs the same).
+
+One step of the loop plans a batch from every game recorded so far, plays it, and reports:
+
+```
+python -m towerbench cells-plan   --games games/ --step 1 --budget 5000 --out plans/b1.json --status plans/b1.status.json
+python -m towerbench cells-play   --roster roster.json --plan plans/b1.json --task 0 --out games/b1-t0.jsonl --install <env install> --tables <tables>
+python -m towerbench cells-report --games games/ --out report.json
+```
+
+`cells-plan` fits all games, tests every board, and writes the next batch as tasks of deck pairings: a seed pass while some cell has fewer than 10 games, then adaptive batches of 1,200 games aimed at the boards whose top 3 is still open. It exits with status 3 when every board is settled or the budget is spent. `--budget` is the most games the step may plan, so a run with a total cap passes what is left of it. Each task of a plan is one `cells-play` call; tasks can run in separate processes or machines. A pairing is played on a number of seeds, each twice with the bots swapping seats together with their decks.
+
+`cells-report` writes, per model, the Overall win rate against the field with a 95% interval; per cell, the win rate with that deck, games and wins; the same numbers on the Elo display (the Baseline, SF-Net, has its Overall at 1200; 400 points is a tenfold ratio of odds against the field); and per board the proposed top 3 with the share of posterior draws in which it holds at a tolerance of 5 and of 10 points of win rate. The leaderboard's ratings are this file's `overall` and `cells`.
+
+| | |
+|---|---|
+| Engine | crforge `main` at commit `983fe22`, game data 17.456.261210 (set by the evaluation set; `cells-play` checks the tables against it) |
+| Decks | one card list per archetype; a deck's meta share is its weight in Overall and in the field a cell is measured against |
+| Model | `logit P[(i, d) beats (j, e)] = theta(i, d) - theta(j, e) + c(d, e) + v(i, e) - v(j, d)`, Gaussian priors with standard deviations 1.2 (a model's deck offset), 1.0 (deck matchups) and 0.3 (facing-deck terms); posterior mode with a Laplace covariance |
+| Boards | Overall, Best Deck, and one per deck; a board's top 3 is settled when the whole list holds, up to 5 points of win rate per place, in 95% of the posterior draws |
+| Hardware and time | the Season 90 games were played on one CPU core per task with `--no-deadline`: decisions were timed and none was forfeited |
+| Seeds | drawn from the set's `salt`, the step and the task; these batches are planned from earlier results, so they are not committed in advance by commit-reveal |
 
 ## Checking a run
 

@@ -732,6 +732,10 @@ def main(argv=None):
     c.add_argument("--jvm-arg", action="append")
     c.set_defaults(fn=cmd_replay)
 
+    from . import cells
+
+    cells.add_commands(sub)
+
     a = p.parse_args(argv)
     a.fn(a)
 
