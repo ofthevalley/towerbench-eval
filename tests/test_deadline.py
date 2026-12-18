@@ -247,3 +247,26 @@ def test_rate_leaves_out_replaced_games(tmp_path):
     cli.main(["rate", "--runs", old, new, "--out", str(out), "--anchor", "none"])
     r = json.loads((out / "ratings.json").read_text())
     assert r["replaced_games_left_out"] == 4 and r["games"] == 6
+
+
+_SEEN_BEGIN = []
+
+
+def make_recorder():
+    class Recorder(Timed):
+        def begin(self, env, seat, game):
+            _SEEN_BEGIN.append((seat, game.game, game.decks, game.slots))
+    return Recorder()
+
+
+def test_begin_hides_opponent_deck_and_schedule_id(toy, tmp_path):
+    """begin() must never expose opponent deck/slot flags or a schedule ID that encodes deck IDs."""
+    _SEEN_BEGIN.clear()
+    play(tmp_path, [spec("botA@1~botB@2#t0/g0", ("a", "b"), 17)],
+         roster(a="make_recorder", b="make_recorder"))
+    assert len(_SEEN_BEGIN) == 2
+    by_seat = {seat: (gid, decks, slots) for seat, gid, decks, slots in _SEEN_BEGIN}
+    assert by_seat[0][1] == ([1], []) and by_seat[0][2] == ([0], [])
+    assert by_seat[1][1] == ([], [2]) and by_seat[1][2] == ([], [0])
+    assert "@1" not in by_seat[0][0] and "@2" not in by_seat[0][0]
+    assert "@1" not in by_seat[1][0] and "@2" not in by_seat[1][0]

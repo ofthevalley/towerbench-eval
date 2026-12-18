@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -55,7 +56,8 @@ def ladder_config():
 def make_vector(count: int, install: str, tables: str, fields: bool, jvm_args=()):
     from crforge_env import VectorBattle
 
-    v = VectorBattle(count, 1, install=install, tables=tables, config=ladder_config(),
+    threads = int(os.environ.get("TB_ORACLE_THREADS", "1"))
+    v = VectorBattle(count, threads, install=install, tables=tables, config=ladder_config(),
                      fields=fields, jvm_args=list(jvm_args))
     # Autoreset stays on: crforge refuses to step a finished battle otherwise, and a wave steps
     # every battle until its last game ends. A finished battle's next episode is never read.
@@ -184,7 +186,13 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
         view = BotView(v, fields=bool(entries[b].get("needs_fields")))
         views[b] = view
         reg = None if registry is None or not entries[b].get("needs_fields") else             PublicRegistry(registry, entries[b].get("hidden_reads", ()))
-        bots[b].bind(view, reg)
+        if entries[b].get("needs_oracle"):
+            from .lookahead import PublicLookahead
+
+            oracle = PublicLookahead(v, reseed=int(entries[b].get("oracle_reseed", 20261217)))
+            bots[b].bind(view, reg, oracle)
+        else:
+            bots[b].bind(view, reg)
         log.write(f"[runner] bot {b} ready in {time.time() - t0:.1f} s\n")
     batch = {}
     for b in needed:
@@ -222,7 +230,12 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
                 slots = (setups[0][i][1], setups[1][i][1])
                 towers = (setups[0][i][2].towers, setups[1][i][2].towers)
                 for seat in (0, 1):
-                    bots[g.seats[seat]].begin(i, seat, Game(g.game, seat, decks, slots, towers,
+                    # Hide opponent deck, opponent slot flags, and schedule ID (which can encode deck IDs)
+                    # at startup: bots only see their own deck and discover opponent cards as played.
+                    seat_decks = (decks[0], []) if seat == 0 else ([], decks[1])
+                    seat_slots = (slots[0], []) if seat == 0 else ([], slots[1])
+                    opaque_id = f"g{played + i}"
+                    bots[g.seats[seat]].begin(i, seat, Game(opaque_id, seat, seat_decks, seat_slots, towers,
                                                             seat_rng(g.seed, seat, g.seats[seat])))
                 recs.append({"actions": [[], []], "hashes": [], "illegal": [0, 0],
                              "bot_errors": [0, 0], "error_msgs": [], "t0": time.time(),
