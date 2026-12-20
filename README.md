@@ -129,7 +129,7 @@ For paired checkpoint comparisons (`compare()`, `head_to_head()`), `--json` pipe
 
 ## Official Leaderboard Submissions
 
-Once `towerbench test` passes, submit your open-weight model in [TowerBench Discussions](https://github.com/ofthevalley/towerbench/discussions) for a full-roster evaluation and listing on [ofthevalley.cc/towerbench](https://ofthevalley.cc/towerbench/).
+If you're interested in a full-roster evaluation and listing on [ofthevalley.cc/towerbench](https://ofthevalley.cc/towerbench/), you're welcome to share your open-weight model in [TowerBench Discussions](https://github.com/ofthevalley/towerbench/discussions) once `towerbench test` passes.
 
 ## License
 
