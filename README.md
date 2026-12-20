@@ -20,8 +20,6 @@ Requires Python 3.11+ and a local [`crforge`](https://github.com/voonhous/crforg
 pip install git+https://github.com/ofthevalley/towerbench-eval.git
 ```
 
-> **Standard Match Rules:** All TowerBench evaluations run at **Level 11 (Tournament Standard)** for both cards and towers (`4 Hz` / 5 ticks per decision, standard 1v1 Ladder — matching `crforge`'s `EnvConfig.DEFAULT`). If your model was trained on Level 16 (Path of Legends / live-play) data, make sure it normalizes HP/damage by `max_hp` or trains at Level 11.
-
 
 ## Quickstart
 

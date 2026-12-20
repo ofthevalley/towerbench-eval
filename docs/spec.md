@@ -24,6 +24,7 @@ For statistical rating methodology and adaptive match scheduling, see the [Tower
 
 ## Match & Scoring Rules
 
+- **Card & tower level:** All calibrated TowerBench evaluations run at **Level 11 (Tournament Standard)** for both cards and towers (`4 Hz` / 5 ticks per decision, standard 1v1 Ladder — matching `crforge`'s `EnvConfig.DEFAULT`). If a model was trained on Level 16 (Path of Legends / live-play) data, make sure it normalizes HP/damage by `max_hp` or trains at Level 11.
 - **Deck pool:** Official leaderboard evaluations use an active top-ladder meta deck pool updated periodically from ranked replays (run `towerbench decks` to inspect the active snapshot's exact decks and weights). Every generalist entrant is tested across all archetypes in the pool.
 - **Paired games:** Every matchup is played twice with the same random seed and swapped seats (each bot keeps its assigned deck across both games) to cancel battle RNG and true-red/true-blue seat asymmetry.
 - **Draws & faults:** Draws count as `0.5` wins. Faulted, crashed, or truncated games are excluded from the rating fit and reviewed case by case.
