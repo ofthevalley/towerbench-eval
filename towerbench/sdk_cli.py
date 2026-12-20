@@ -75,7 +75,9 @@ def cmd_eval(a) -> int:
                     if (Path(a.out) / "report.pdf").exists():
                         extras.append(f"{a.out}/report.pdf")
                 if res.failure_replays:
-                    extras.append(f"{len(res.failure_replays)} JSONL replays in {a.out}/replays/")
+                    n_rep = len(res.failure_replays)
+                    noun = "replay" if n_rep == 1 else "replays"
+                    extras.append(f"{n_rep} JSONL {noun} in {a.out}/replays/")
                 tail = (", " + ", ".join(extras)) if extras else ""
                 print(f"\nSaved {a.out}/summary.json{tail}")
         if a.json:

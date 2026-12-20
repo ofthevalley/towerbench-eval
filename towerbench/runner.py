@@ -108,6 +108,41 @@ def done_games(path: Path) -> set[str]:
     return out
 
 
+def _is_tty(stream) -> bool:
+    try:
+        return bool(stream is not None and callable(getattr(stream, "isatty", None)) and stream.isatty())
+    except Exception:
+        return False
+
+
+def _render_tty_bar(done: int, total: int, elapsed: float, *, note: str = "") -> str:
+    width = 20
+    frac = min(1.0, max(0.0, done / max(total, 1)))
+    filled = int(round(frac * width))
+    bar = "█" * filled + "░" * (width - filled)
+    pct = 100.0 * frac
+    if done > 0 and done < total:
+        rate = elapsed / done
+        tail = f" · {rate:.1f} s/game · ETA {_fmt_dur(rate * (total - done))}"
+    elif done >= total:
+        rate = elapsed / max(done, 1)
+        tail = f" · {rate:.1f} s/game · done"
+    else:
+        tail = f" · {note}" if note else ""
+    return f"\r[runner] [{bar}] {done}/{total} games ({pct:.0f}%) · elapsed {_fmt_dur(elapsed)}{tail}\x1b[K"
+
+
+def _fmt_dur(seconds: float) -> str:
+    s = max(0, int(round(seconds)))
+    if s < 60:
+        return f"{s}s"
+    m, s = divmod(s, 60)
+    if m < 60:
+        return f"{m}m {s:02d}s"
+    h, m = divmod(m, 60)
+    return f"{h}h {m:02d}m"
+
+
 def latency_stats(ms: list[float]) -> dict:
     """Mean, median (p50), 95th percentile and maximum of one seat's decision times, in ms."""
     if not ms:
@@ -231,6 +266,8 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
     played = 0
     collected: list[dict] = []
     t_start = time.time()
+    n_waves = (len(todo) + n - 1) // n
+    tty = _is_tty(log)
     out_ctx = open(out_path, "a", encoding="utf-8") if out_path is not None else None
     try:
         for w in range(0, len(todo), n):
@@ -280,9 +317,24 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
             bot_e = {b: np.array([e for e, _ in pairs], np.int32) for b, pairs in bot_wave_seats.items()}
             bot_s = {b: np.array([st for _, st in pairs], np.int32) for b, pairs in bot_wave_seats.items()}
             steps = 0
+            next_hb = (time.time() + 1.0) if tty else ((time.time() + 15.0) if w == 0 else float("inf"))
+            if tty and w == 0:
+                log.write(_render_tty_bar(0, len(todo), 0.0, note=f"wave 1/{n_waves}"))
+                log.flush()
             while active.any():
                 ticks = v.infos[:, info["tick"]].copy()
                 live = np.flatnonzero(active)
+                now = time.time()
+                if now >= next_hb:
+                    max_tick = int(ticks[live].max()) if len(live) else 0
+                    if tty:
+                        log.write(_render_tty_bar(played, len(todo), now - t_start, note=f"wave {w // n + 1}/{n_waves}, tick {max_tick}"))
+                        log.flush()
+                        next_hb = now + 1.0
+                    else:
+                        log.write(f"[runner] wave 1/{n_waves} in progress (tick {max_tick}, {_fmt_dur(now - t_start)} elapsed)...\n")
+                        log.flush()
+                        next_hb = now + 30.0
                 for i in live:
                     if ticks[i] % R.HASH_EVERY_TICKS == 0:
                         recs[i]["hashes"].append([int(ticks[i]), obs_hash(v, i)])
@@ -427,10 +479,22 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
                         bots[g.seats[seat]].end(i, seat)
                     played += 1
             el = time.time() - t_start
-            log.write(f"[runner] wave {w // n + 1}: {played}/{len(todo)} games, {el:.0f} s, "
-                      f"{el / max(played, 1):.1f} s/game\n")
-            log.flush()
+            if tty:
+                end_nl = "\n" if played >= len(todo) else ""
+                log.write(_render_tty_bar(played, len(todo), el) + end_nl)
+                log.flush()
+            else:
+                rate = el / max(played, 1)
+                rem = len(todo) - played
+                pct = 100.0 * played / max(len(todo), 1)
+                eta = f", ETA {_fmt_dur(rate * rem)}" if rem > 0 else ", done"
+                log.write(f"[runner] wave {w // n + 1}/{n_waves}: {played}/{len(todo)} games ({pct:.0f}%), "
+                          f"elapsed {_fmt_dur(el)}, {rate:.1f} s/game{eta}\n")
+                log.flush()
     finally:
+        if tty and played < len(todo):
+            log.write("\n")
+            log.flush()
         if out_ctx is not None:
             out_ctx.close()
         v.close()
