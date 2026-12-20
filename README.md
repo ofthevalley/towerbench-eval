@@ -20,6 +20,8 @@ Requires Python 3.11+ and a local [`crforge`](https://github.com/voonhous/crforg
 pip install git+https://github.com/ofthevalley/towerbench-eval.git
 ```
 
+> **Standard Match Rules:** All TowerBench evaluations run at **Level 11 (Tournament Standard)** for both cards and towers (`4 Hz` / 5 ticks per decision, standard 1v1 Ladder — matching `crforge`'s `EnvConfig.DEFAULT`). If your model was trained on Level 16 (Path of Legends / live-play) data, make sure it normalizes HP/damage by `max_hp` or trains at Level 11.
+
 
 ## Quickstart
 
@@ -46,7 +48,7 @@ towerbench test --bot my_bot:make --deck ./my_deck.json # Specialist deck check
 ```
 
 ```text
-TowerBench Test — my_bot:make (crforge 17.456.261213)
+TowerBench Test — my_bot:make (crforge 17.456.261213 | Level 11)
   [PASS] Interface & crashes       0 errors across 4 games (seat 0 & seat 1)
   [PASS] Action mask & legality    0 illegal actions (2,714 decisions)
   [PASS] Seat symmetry             seat 0: 22.5 plays/game | seat 1: 20.0 plays/game
@@ -74,7 +76,7 @@ Example terminal summary (illustrative 180-game `--budget standard` run):
 
 ```text
 TowerBench Eval [Unofficial ELO Estimate] — snapshot 17.456.261213-20261219
-Mode: Generalist (20 meta decks) | Games: 180 paired | Opponents: golemsmash-v1, crrl-ppo-724m-v1, royalefish-general-12m-v424k-r2
+Mode: Generalist (20 meta decks) | Level 11 (cards & towers) | Games: 180 paired | Opponents: golemsmash-v1, crrl-ppo-724m-v1, royalefish-general-12m-v424k-r2
 
   Estimated Elo:    1334 ± 52   (95% CI: 1282 .. 1386)
   Meta Win Rate:    56.8% (95% CI: 49.4% .. 63.9%)

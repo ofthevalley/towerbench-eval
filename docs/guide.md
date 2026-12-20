@@ -109,6 +109,20 @@ towerbench compare --candidate ./cand.json --baseline ./best.json --json -
 - **Custom local opponent:** `--opponent my_bot:make_prev` runs direct seat-swapped games against a previous checkpoint or any user-supplied bot.
 - **Local weight cache:** Pass `--weights-dir /path/to/weights` to load pre-downloaded reference weights without network access (pair with `--offline`).
 
+### Custom Card & Tower Level (`test` / `head_to_head`)
+
+All calibrated `towerbench eval` runs and official leaderboard matches use **Level 11 (Tournament Standard)** for both cards and towers (matching `crforge`'s `EnvConfig.DEFAULT`). If you are developing a model trained at another level (for example, Level 16 Path of Legends), you can override the card and tower level during local diagnostics or checkpoint-vs-checkpoint comparisons:
+
+```bash
+towerbench test --bot my_bot:make --level 16
+```
+
+```python
+import towerbench as tb
+
+res = tb.head_to_head("my_bot:make_v2", "my_bot:make_v1", games=100, level=16)
+```
+
 ---
 
 ## Deck Specification (`--deck`)

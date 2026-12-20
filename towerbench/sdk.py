@@ -257,10 +257,11 @@ class EvalResult:
 
     def format_text(self) -> str:
         d = self.data
+        lvl = d.get("card_level", R.CARD_LEVEL)
         lines = [
             f"TowerBench Eval [Unofficial ELO Estimate] — snapshot {d['snapshot_id']}",
-            f"Mode: {d['mode'].capitalize()} ({d['mode_detail']}) | Games: {d['total_clean_games']} paired | "
-            f"Opponents: {', '.join(d['opponents'])}",
+            f"Mode: {d['mode'].capitalize()} ({d['mode_detail']}) | Level {lvl} (cards & towers) | "
+            f"Games: {d['total_clean_games']} paired | Opponents: {', '.join(d['opponents'])}",
         ]
         if d.get("frozen_notice"):
             lines.append(f"  {d['frozen_notice']}")
@@ -328,8 +329,11 @@ class CompareResult:
         verdict = "IMPROVED" if (self.improved and self.checks_passed) else "NOT IMPROVED"
         de = f"{d['delta_elo']:+.1f}" if d.get("delta_elo") is not None else "n/a"
         ci = f"[{d['delta_ci95'][0]:+.1f}, {d['delta_ci95'][1]:+.1f}]" if d.get("delta_ci95") else "n/a"
+        lvl = d.get("card_level")
+        lvl_note = f"  Card/tower level: Level {lvl}\n" if lvl is not None else ""
         return (
             f"TowerBench Compare ({d.get('kind', 'paired')}) — {verdict}\n"
+            f"{lvl_note}"
             f"  Delta Elo:     {de}  (95% CI: {ci})\n"
             f"  p-value:       {d.get('p_value', 1.0):.4g}\n"
             f"  Checks passed: {self.checks_passed}"
@@ -566,6 +570,9 @@ class Evaluator:
             "snapshot_id": self.resolved.snapshot_id,
             "snapshot_source": self.resolved.source,
             "game_data": self.resolved.game_data,
+            "card_level": R.CARD_LEVEL,
+            "tower_level": R.TOWER_LEVEL,
+            "decision_ticks": R.DECISION_TICKS,
             "frozen_notice": self.resolved.frozen_notice,
             "version_mismatch_warning": self.resolved.version_mismatch_warning,
             "seed": self.seed,
@@ -643,6 +650,7 @@ def test(
     hang_watchdog_s: float = R.HANG_WATCHDOG_S,
     jvm_args=(),
     name: str | None = None,
+    level: int | None = None,
 ) -> TestResult:
     """Run the 8-point ``towerbench test`` diagnostic & fair-play suite on ``bot``."""
     inst, tab = auto_detect_crforge(install, tables)
@@ -658,6 +666,7 @@ def test(
         bot_name=name,
         hang_watchdog_s=hang_watchdog_s,
         jvm_args=jvm_args,
+        level=level,
     )
 
 
@@ -719,8 +728,10 @@ def head_to_head(
     allow_mismatch: bool = True,
     hang_watchdog_s: float = R.HANG_WATCHDOG_S,
     jvm_args=(),
+    level: int | None = None,
 ) -> CompareResult:
     """Run direct seat-swapped head-to-head games between ``candidate`` and ``baseline``."""
+    card_level = R.CARD_LEVEL if level is None else int(level)
     inst, tab = auto_detect_crforge(install, tables)
     resolved = REF.resolve_snapshot(snapshot=snapshot, tables=tab, offline=offline, allow_mismatch=allow_mismatch)
     pool: dict[str, dict[str, Any]] = {}
@@ -762,6 +773,7 @@ def head_to_head(
         specs, roster, pool, install=inst, tables=tab, out_path=None, envs=envs,
         jvm_args=jvm_args, log=io.StringIO(), deadline_ms=None,
         hang_watchdog_s=hang_watchdog_s, expected_data_version=None, return_records=True,
+        level=card_level,
     )
     recs = res["records"]
     rt = _aggregate_runtime_stats(recs, "__cand__")
@@ -770,6 +782,8 @@ def head_to_head(
     return CompareResult(data={
         "kind": "head_to_head",
         "seed": seed,
+        "card_level": card_level,
+        "tower_level": card_level,
         "checks_passed": checks_ok,
         "runtime": rt,
         **stats,

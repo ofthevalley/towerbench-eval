@@ -355,6 +355,7 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
     bot_name = str(summary.get("bot", "candidate"))
     snap_id = str(summary.get("snapshot_id", ""))
     game_data = str(summary.get("game_data", ""))
+    card_level = int(summary.get("card_level") or 11)
     mode = str(summary.get("mode", "generalist")).capitalize()
     mode_detail = str(summary.get("mode_detail", ""))
     total_games = int(summary.get("total_clean_games") or len(games) or 0)
@@ -820,6 +821,7 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
         <h1 class="mono">{_esc(bot_name)}</h1>
         <div class="hero-meta">
           <span>Mode: <strong>{_esc(mode)}</strong> ({_esc(mode_detail)})</span>
+          <span>Level: <strong>{card_level}</strong> (cards &amp; towers)</span>
           <span>Games: <strong>{total_games}</strong> paired</span>
           <span>Snapshot: <strong class="mono">{_esc(snap_id)}</strong></span>
           {f'<span>Seed: <strong class="mono">{_esc(seed)}</strong></span>' if seed is not None else ''}

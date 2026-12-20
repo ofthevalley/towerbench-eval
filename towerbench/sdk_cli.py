@@ -31,6 +31,7 @@ def cmd_test(a) -> int:
         offline=a.offline,
         jvm_args=a.jvm_arg or [],
         name=a.bot,
+        level=a.level,
     )
     if a.json == "-":
         _emit_json(res.to_dict(), "-")
@@ -146,6 +147,7 @@ def add_sdk_subcommands(sub) -> None:
     p_test = sub.add_parser("test", help="run 8-point diagnostic & fair-play checks on a bot")
     p_test.add_argument("--bot", required=True, help="bot factory in module:function syntax")
     p_test.add_argument("--deck", default=None, help="optional specialist deck (crforge JSON, Supercell URL, or API JSON)")
+    p_test.add_argument("--level", type=int, default=None, help="card and tower level override (default: 11, Tournament Standard)")
     p_test.add_argument("--strict", action="store_true", help="treat warnings as exit code 1")
     p_test.add_argument("--snapshot", default="auto")
     p_test.add_argument("--offline", action="store_true")

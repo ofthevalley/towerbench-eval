@@ -46,19 +46,22 @@ from .schedule import Decks, GameSpec
 from .view import BotView, PublicRegistry
 
 
-def ladder_config():
+def ladder_config(level: int | None = None, tower_level: int | None = None):
     from crforge_env import LadderConfig
 
-    return LadderConfig(decision_ticks=R.DECISION_TICKS, level=R.CARD_LEVEL,
-                        tower_level=R.TOWER_LEVEL, mask_version=R.MASK_VERSION)
+    card_lvl = R.CARD_LEVEL if level is None else int(level)
+    twr_lvl = (card_lvl if level is not None else R.TOWER_LEVEL) if tower_level is None else int(tower_level)
+    return LadderConfig(decision_ticks=R.DECISION_TICKS, level=card_lvl,
+                        tower_level=twr_lvl, mask_version=R.MASK_VERSION)
 
 
 def make_vector(count: int, install: str, tables: str, fields: bool, jvm_args=(),
-                expected_data_version: str | None = R.GAME_DATA):
+                expected_data_version: str | None = R.GAME_DATA,
+                level: int | None = None):
     from crforge_env import VectorBattle
 
     threads = int(os.environ.get("TB_ORACLE_THREADS", "1"))
-    v = VectorBattle(count, threads, install=install, tables=tables, config=ladder_config(),
+    v = VectorBattle(count, threads, install=install, tables=tables, config=ladder_config(level=level),
                      fields=fields, jvm_args=list(jvm_args))
     # Autoreset stays on: crforge refuses to step a finished battle otherwise, and a wave steps
     # every battle until its last game ends. A finished battle's next episode is never read.
@@ -194,7 +197,8 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
          deadline_ms: float | None = None,
          hang_watchdog_s: float | None = R.HANG_WATCHDOG_S,
          expected_data_version: str | None = R.GAME_DATA,
-         return_records: bool = False) -> dict:
+         return_records: bool = False,
+         level: int | None = None) -> dict:
     """Plays ``games``.
 
     By default ``deadline_ms=None`` runs deterministically without auto-forfeiting minor per-tick
@@ -218,7 +222,7 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
     needed = sorted({b for g in todo for b in g.seats})
     fields = any(entries[b].get("needs_fields", False) for b in needed)
     n = min(envs, len(todo))
-    v = make_vector(n, install, tables, fields, jvm_args, expected_data_version=expected_data_version)
+    v = make_vector(n, install, tables, fields, jvm_args, expected_data_version=expected_data_version, level=level)
     registry = None
     if fields:
         from crforge_env.fields import Registry

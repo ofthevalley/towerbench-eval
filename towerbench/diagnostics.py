@@ -30,6 +30,7 @@ class TestResult:
     game_data: str | None
     checks: list[CheckItem]
     records: list[dict[str, Any]] = field(default_factory=list, repr=False)
+    card_level: int = R.CARD_LEVEL
 
     @property
     def passed(self) -> bool:
@@ -50,6 +51,8 @@ class TestResult:
         return {
             "bot": self.bot_name,
             "game_data": self.game_data,
+            "card_level": self.card_level,
+            "tower_level": self.card_level,
             "passed": self.passed,
             "passed_strict": self.passed_strict(),
             "warnings": len(self.warnings),
@@ -62,9 +65,9 @@ class TestResult:
         }
 
     def format_text(self) -> str:
-        header = f"TowerBench Test — {self.bot_name}"
-        if self.game_data:
-            header += f" (crforge {self.game_data})"
+        lvl_tag = f"Level {self.card_level}" if self.card_level == R.CARD_LEVEL else f"Level {self.card_level} (custom)"
+        meta_parts = ([f"crforge {self.game_data}"] if self.game_data else []) + [lvl_tag]
+        header = f"TowerBench Test — {self.bot_name} ({' | '.join(meta_parts)})"
         lines = [header]
         for c in self.checks:
             lines.append(f"  [{c.status:<4s}] {c.label:<25s} {c.detail}")
@@ -174,8 +177,10 @@ def run_diagnostics(
     bot_name: str | None = None,
     hang_watchdog_s: float = R.HANG_WATCHDOG_S,
     jvm_args=(),
+    level: int | None = None,
 ) -> TestResult:
     """Execute the 8-point TowerBench diagnostic and fair-play check suite."""
+    card_level = R.CARD_LEVEL if level is None else int(level)
     label_name = bot_name or (bot if isinstance(bot, str) else type(bot).__name__)
     cand_bot = make(bot)
     pool, cand_deck_ids = _pick_diagnostic_decks(snapshot_decks, deck)
@@ -205,7 +210,7 @@ def run_diagnostics(
         core_specs, roster_core, pool, install=install, tables=tables,
         out_path=None, envs=min(2, len(core_specs)), jvm_args=jvm_args, log=buf,
         deadline_ms=None, hang_watchdog_s=hang_watchdog_s,
-        expected_data_version=None, return_records=True,
+        expected_data_version=None, return_records=True, level=card_level,
     )
     core_recs = res_core["records"]
 
@@ -230,7 +235,7 @@ def run_diagnostics(
         probe_specs, roster_probe, pool, install=install, tables=tables,
         out_path=None, envs=1, jvm_args=jvm_args, log=buf,
         deadline_ms=None, hang_watchdog_s=hang_watchdog_s,
-        expected_data_version=None, return_records=True,
+        expected_data_version=None, return_records=True, level=card_level,
     )
     probe_recs = res_probe["records"]
 
@@ -399,4 +404,5 @@ def run_diagnostics(
         game_data=game_data or (core_recs[0]["pins"]["data"] if core_recs else None),
         checks=checks,
         records=core_recs,
+        card_level=card_level,
     )

@@ -362,3 +362,39 @@ def test_sdk_cli_decks_snapshots_and_compare(tmp_path, capsys):
     assert rc == 0
     cmp_out = json.loads(capsys.readouterr().out)
     assert cmp_out["improved"] is True
+
+
+def test_level_display_and_override(tmp_path):
+    from towerbench.diagnostics import CheckItem, TestResult
+    from towerbench.plotting import build_report_html
+    from towerbench.sdk import EvalResult
+
+    tr11 = TestResult(bot_name="my_bot:make", game_data="17.456.261213", checks=[CheckItem("k", "Check", "PASS", "ok")])
+    assert "Level 11" in tr11.format_text()
+    assert "(custom)" not in tr11.format_text()
+    assert tr11.to_dict()["card_level"] == 11
+
+    tr16 = TestResult(bot_name="my_bot:make", game_data="17.456.261213", checks=[CheckItem("k", "Check", "PASS", "ok")], card_level=16)
+    assert "Level 16 (custom)" in tr16.format_text()
+    assert tr16.to_dict()["card_level"] == 16
+
+    er = EvalResult(data={
+        "bot": "my_bot:make",
+        "snapshot_id": "17.456.261213-20261219",
+        "game_data": "17.456.261213",
+        "card_level": 11,
+        "mode": "generalist",
+        "mode_detail": "20 meta decks",
+        "total_clean_games": 60,
+        "opponents": ["golemsmash-v1"],
+        "elo": 1200.0,
+        "elo_ci95": [1150.0, 1250.0],
+        "meta_win_rate": 0.5,
+        "meta_win_rate_ci95": [0.4, 0.6],
+        "runtime": {"latency_p50_ms": 10.0, "non_wait_p50_ms": 12.0, "hangs": 0},
+        "per_opponent": {"golemsmash-v1": {"wins": 30.0, "games": 60, "win_rate": 0.5}},
+    })
+    assert "Level 11 (cards & towers)" in er.format_text()
+    html = build_report_html(er.data, tmp_path)
+    assert "Level: <strong>11</strong> (cards &amp; towers)" in html
+
