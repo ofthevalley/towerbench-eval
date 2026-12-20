@@ -167,10 +167,16 @@ def test_snapshot_version_matching_and_frozen_cutoff(tmp_path):
     assert r16.snapshot_id == "16.635.8-20261205"
     assert r16.frozen_notice is not None and "frozen cutoff edition 16.635.8" in r16.frozen_notice
 
-    # 3. Unknown local version raises SnapshotVersionMismatchError unless allow_mismatch=True
+    # 3. Bump-proof min(crforge, published): newer local crforge cleanly uses latest compatible snapshot
+    r_ahead = REF.resolve_snapshot("auto", local_game_data="18.999.0", offline=True, cache_dir=cache_dir)
+    assert r_ahead.game_data == "17.456.261213"
+    assert r_ahead.frozen_notice is not None and "18.999.0" in r_ahead.frozen_notice
+    assert r_ahead.version_mismatch_warning is None
+
+    # 3b. Local crforge OLDER than all published editions raises SnapshotVersionMismatchError unless allow_mismatch=True
     with pytest.raises(REF.SnapshotVersionMismatchError):
-        REF.resolve_snapshot("auto", local_game_data="18.999.0", offline=True, cache_dir=cache_dir)
-    r_mis = REF.resolve_snapshot("auto", local_game_data="18.999.0", offline=True, allow_mismatch=True, cache_dir=cache_dir)
+        REF.resolve_snapshot("auto", local_game_data="15.0.0", offline=True, cache_dir=cache_dir)
+    r_mis = REF.resolve_snapshot("auto", local_game_data="15.0.0", offline=True, allow_mismatch=True, cache_dir=cache_dir)
     assert r_mis.version_mismatch_warning is not None
 
     # 4. Bundled fallback works on completely empty offline cache

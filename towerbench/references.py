@@ -38,6 +38,15 @@ class SnapshotVersionMismatchError(RuntimeError):
     """Raised when the local ``crforge`` game-data version does not match the requested snapshot."""
 
 
+def _ver_key(ver: str) -> tuple[int, ...]:
+    """Parse dotted numeric game-data versions (e.g. ``17.456.261213``) for ordering."""
+    nums: list[int] = []
+    for part in str(ver).strip().split("."):
+        digits = "".join(ch for ch in part if ch.isdigit())
+        nums.append(int(digits) if digits else 0)
+    return tuple(nums)
+
+
 def default_cache_dir() -> Path:
     env = os.environ.get("TOWERBENCH_CACHE_DIR")
     if env:
@@ -265,18 +274,27 @@ def resolve_snapshot(
         if local_game_data and local_game_data in editions:
             target_ver = local_game_data
             target_rel = editions[target_ver]["latest_url"]
-        elif local_game_data and not allow_mismatch:
-            avail = ", ".join(sorted(editions.keys())) or "(none)"
-            raise SnapshotVersionMismatchError(
-                f"Local crforge game_data {local_game_data!r} has no matching TowerBench edition "
-                f"(available: {avail}). Run `towerbench snapshots` to inspect editions or pass "
-                "`--allow-mismatch` to run uncalibrated."
-            )
+        elif local_game_data and editions:
+            # Bump-proof: pick min(local_game_data, latest published edition) -> highest edition <= local_game_data
+            local_k = _ver_key(local_game_data)
+            compat = [v for v in editions if _ver_key(v) <= local_k]
+            if compat:
+                target_ver = max(compat, key=_ver_key)
+                target_rel = editions[target_ver]["latest_url"]
+            elif allow_mismatch:
+                target_ver = min(editions, key=_ver_key)
+                target_rel = editions[target_ver]["latest_url"]
+            else:
+                avail = ", ".join(sorted(editions.keys(), key=_ver_key)) or "(none)"
+                raise SnapshotVersionMismatchError(
+                    f"Local crforge game_data {local_game_data!r} is older than all published TowerBench editions "
+                    f"(available: {avail}). Run `towerbench snapshots` or pass `--allow-mismatch` to run uncalibrated."
+                )
         elif active_ver and active_ver in editions:
             target_ver = active_ver
             target_rel = editions[target_ver]["latest_url"]
         elif editions:
-            target_ver = sorted(editions.keys())[-1]
+            target_ver = max(editions.keys(), key=_ver_key)
             target_rel = editions[target_ver]["latest_url"]
     elif snapshot in editions:
         target_ver = snapshot
@@ -337,17 +355,25 @@ def _finalize_resolution(
 ) -> ResolvedSnapshot:
     snap_ver = str(data.get("game_data", ""))
     mismatch_warn: str | None = None
-    if local_game_data and snap_ver and local_game_data != snap_ver:
-        msg = (
-            f"Local crforge game_data ({local_game_data}) does not match snapshot "
-            f"{data.get('snapshot_id')} ({snap_ver})."
-        )
-        if not allow_mismatch:
-            raise SnapshotVersionMismatchError(msg + " Pass --allow-mismatch to run uncalibrated.")
-        mismatch_warn = msg + " Calibrated Elo disabled due to version mismatch."
-
     frozen_notice: str | None = None
-    if data.get("status") == "frozen":
+    if local_game_data and snap_ver and local_game_data != snap_ver:
+        if _ver_key(snap_ver) < _ver_key(local_game_data):
+            # Bump-proof: published snapshot trails newer local crforge -> use min(crforge, snapshot) cleanly
+            frozen_notice = (
+                f"Note: local crforge is {local_game_data}; using compatible TowerBench snapshot "
+                f"{data.get('snapshot_id')} ({snap_ver})."
+            )
+        else:
+            # Snapshot is NEWER than local crforge -> may contain cards missing from local tables
+            msg = (
+                f"Snapshot {data.get('snapshot_id')} ({snap_ver}) is newer than local crforge "
+                f"game_data ({local_game_data})."
+            )
+            if not allow_mismatch:
+                raise SnapshotVersionMismatchError(msg + " Pass --allow-mismatch to run uncalibrated.")
+            mismatch_warn = msg + " Calibrated Elo disabled due to version mismatch."
+
+    if frozen_notice is None and data.get("status") == "frozen":
         tail = f" (active leaderboard is now {active_ver})" if active_ver and active_ver != snap_ver else ""
         frozen_notice = f"Note: using frozen cutoff edition {snap_ver}{tail}."
 
