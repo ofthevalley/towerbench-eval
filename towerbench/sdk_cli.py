@@ -71,7 +71,9 @@ def cmd_eval(a) -> int:
             if a.out:
                 extras = []
                 if a.plots:
-                    extras.append(f"{a.out}/report.pdf")
+                    extras.append(f"{a.out}/report.html")
+                    if (Path(a.out) / "report.pdf").exists():
+                        extras.append(f"{a.out}/report.pdf")
                 if res.failure_replays:
                     extras.append(f"{len(res.failure_replays)} JSONL replays in {a.out}/replays/")
                 tail = (", " + ", ".join(extras)) if extras else ""

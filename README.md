@@ -183,17 +183,13 @@ towerbench compare --candidate ./cand.json --baseline ./best.json --json -
 
 **No bundled weights.** This repository and package do not bundle model weights. Reference weights are downloaded on demand directly from each original author's Hugging Face or GitHub repository (pass `--weights-dir` to load pre-downloaded local weights).
 
-Reference opponent ratings are loaded dynamically from the matched TowerBench snapshot. Compatible reference opponents available for local evaluation:
+Reference opponent ratings are loaded dynamically from the matched TowerBench snapshot (run `towerbench snapshots` to inspect the active snapshot's opponents). Currently available reference opponents:
 
 | Reference Opponent | Default | # Params | Mean CPU Latency | Runtime | License |
 |---|:---:|---:|---:|---|---|
 | **`golemsmash-v1`** | Yes | 8.5M | 11.9 ms | ONNX | MIT |
 | **`crrl-ppo-724m-v1`** | Yes | 35.4M | 48.2 ms | PyTorch | MIT |
 | **`royalefish-general-12m-v424k-r2`** | Yes | 12.8M | 8.7 ms | PyTorch | Apache-2.0 |
-| `firstlight-general-v1` | No | 13.2M | 122.0 ms | ONNX | Apache-2.0 |
-| `firstlight-everlight-v1-sample` | No | 17.5M | 231.8 ms | ONNX | Apache-2.0 |
-| `royalefish-general-v275` | No | 17.5M | 247.6 ms | PyTorch | Apache-2.0 |
-| `clashformer-v4-r2` | No | 26.8M | 153.6 ms | PyTorch | Apache-2.0 |
 
 ### Selecting Custom Opponents
 
