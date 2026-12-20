@@ -83,7 +83,71 @@ def test_hidden_fields_need_declaring():
     reg = PublicRegistry(Reg(), ["enemy.ability.state.true"])
     assert set(reg.view(None, ["own.elixir", "game.tick", "enemy.ability.state.true"])) == \
         {"own.elixir", "game.tick", "enemy.ability.state.true"}
+    assert reg.field("enemy.ability.state.true").tag == "hidden"
+    with pytest.raises(PermissionError):
+        reg.field("enemy.hand.true")
     with pytest.raises(PermissionError):
         reg.view(None, ["own.elixir", "enemy.hand.true"])
     with pytest.raises(PermissionError):
         reg.views(None)
+
+
+def test_public_lookahead_enforces_seat_ownership():
+    from towerbench.lookahead import PublicLookahead
+
+    class FakeSchema:
+        wait = 0
+        seat_ints = 4
+        info = {"fault": 0}
+
+        @staticmethod
+        def play(slot, x, y):
+            return 1 + slot * 576 + y * 18 + x
+
+        @staticmethod
+        def ability(slot):
+            return 1 + 4 * 576 + slot
+
+    class FakeLookaheadVec:
+        schema = FakeSchema()
+
+        def __init__(self):
+            self.observations = np.arange(2 * 2 * 4, dtype=np.int32).reshape(2, 2, 4)
+            self.masks = np.zeros((2, 2, 2307), dtype=np.uint8)
+            self.masks[0, 0, 1] = 1
+            self.masks[0, 0, 2305] = 1
+            self.reseed = None
+
+        def set_lookahead_reseed(self, seed):
+            self.reseed = seed
+
+        def lookahead(self, indices, seats, actions, horizon):
+            n = len(actions)
+            return np.zeros((n, 4), dtype=np.int32), np.zeros((n, 1), dtype=np.int32)
+
+    v = FakeLookaheadVec()
+    oracle = PublicLookahead(v, reseed=42)
+    oracle._set_allowed([(0, 0)])
+
+    proj = oracle.sweep(0, 0, card_slots=(0,))
+    assert proj.actions.tolist() == [1]
+    assert not proj.before.flags.writeable
+    assert not proj.after20.flags.writeable
+
+    # Caller mask cannot inject illegal actions
+    forged_mask = np.ones(2307, dtype=bool)
+    proj2 = oracle.sweep(0, 0, card_slots=(0,), mask=forged_mask)
+    assert proj2.actions.tolist() == [1]
+
+    # Opponent seat or unowned env must be denied
+    with pytest.raises(PermissionError):
+        oracle.idle(0, 1)
+    with pytest.raises(PermissionError):
+        oracle.sweep(1, 0)
+    with pytest.raises(PermissionError):
+        oracle.ability(0, 1, [0])
+
+    # Clearing allowed seats denies all calls
+    oracle._set_allowed(())
+    with pytest.raises(PermissionError):
+        oracle.idle(0, 0)

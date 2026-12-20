@@ -97,7 +97,10 @@ class PublicRegistry:
         self.version = getattr(registry, "version", None)
 
     def field(self, name: str):
-        return self._registry.field(name)
+        f = self._registry.field(name)
+        if getattr(f, "tag", None) == "hidden" and name not in self.allowed:
+            raise PermissionError(f"hidden field not declared in the roster entry's hidden_reads: {name!r}")
+        return f
 
     def view(self, block: np.ndarray, names: Iterable[str]):
         names = list(names)

@@ -89,6 +89,8 @@ def test_fresh_observations_each_call(remapped):
     obs[0, 0, 1] = 0  # the battle moves on: hand slot 0 now holds A
     bot.act(np.array([0]), np.array([0]))
     assert bot.inner.seen[1] == 0
+    assert not bot.inner.vector.observations.flags.writeable
+    assert bot.inner.vector.card_id("B") == 2  # target vocab id, not source vocab id (1)
 
 
 def test_shipped_vocabularies_load():

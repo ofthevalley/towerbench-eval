@@ -1,0 +1,756 @@
+"""Programmable Python SDK for TowerBench local evaluation, dashboards, and autoresearch loops."""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from . import local_fit as LF
+from . import references as REF
+from . import rules as R
+from . import runner
+from .bots import Bot, make
+from .bots.refs import build_reference_roster_entry
+from .deck import Deck
+from .diagnostics import TestResult, run_diagnostics
+from .plotting import save_eval_plots
+from .schedule import GameSpec
+
+BUDGET_GAMES: dict[str, int] = {
+    "fast": 60,
+    "standard": 180,
+    "thorough": 600,
+}
+
+
+def auto_detect_crforge(install: str | Path | None = None,
+                        tables: str | Path | None = None) -> tuple[str, str]:
+    """Resolve ``crforge`` ``install`` and ``tables`` paths from args, env vars, or standard locations."""
+    inst = str(install) if install is not None else (
+        os.environ.get("CRFORGE_INSTALL")
+        or os.environ.get("TOWERBENCH_INSTALL")
+        or os.environ.get("CLASHAI_CRFORGE_INSTALL")
+    )
+    if not inst:
+        for cand in (
+            Path.home() / "crfmain" / "env" / "build" / "install" / "env",
+            Path.home() / "crforge" / "env" / "build" / "install" / "env",
+            Path.home() / "crforge" / "crforge" / "env" / "build" / "install" / "env",
+        ):
+            if cand.exists():
+                inst = str(cand)
+                break
+    if not inst:
+        raise FileNotFoundError(
+            "Could not locate crforge install directory. Pass `install=...` / `--install` or set CRFORGE_INSTALL."
+        )
+
+    tab = str(tables) if tables is not None else (
+        os.environ.get("CRFORGE_TABLES")
+        or os.environ.get("TOWERBENCH_TABLES")
+        or os.environ.get("CLASHAI_TABLES")
+    )
+    if not tab:
+        troot = Path.home() / ".crforge" / "tables"
+        if troot.exists():
+            dirs = sorted([p for p in troot.iterdir() if p.is_dir()])
+            if dirs:
+                tab = str(dirs[-1])
+    if not tab:
+        raise FileNotFoundError(
+            "Could not locate crforge tables directory. Pass `tables=...` / `--tables` or set CRFORGE_TABLES."
+        )
+    return inst, tab
+
+
+def _save_failure_replays(records: list[dict[str, Any]], candidate_id: str,
+                          out_dir: Path, limit: int) -> list[str]:
+    """Save compact JSONL traces of the top-K worst losses or faulted games."""
+    if limit <= 0:
+        return []
+    scored: list[tuple[tuple, dict[str, Any]]] = []
+    for rec in records:
+        seats = rec["seats"]
+        if candidate_id not in seats:
+            continue
+        seat = 0 if seats[0] == candidate_id else 1
+        has_fault = int(rec.get("fault") is not None or rec.get("truncated", False))
+        has_err = int(rec["bot_errors"][seat] > 0 or rec["illegal"][seat] > 0 or rec["hangs"][seat] > 0)
+        score0 = rec.get("score_seat0")
+        y = 0.0 if score0 is None else (float(score0) if seat == 0 else 1.0 - float(score0))
+        c_diff = int(rec["crowns"][seat]) - int(rec["crowns"][1 - seat])
+        if has_fault or has_err or y < 0.5:
+            # Priority: faults/errors first, then largest crown deficit, then earliest end_tick
+            key = (-has_fault, -has_err, y, c_diff, int(rec.get("end_tick", 0)))
+            scored.append((key, rec))
+    scored.sort(key=lambda x: x[0])
+    chosen = [r for _, r in scored[:limit]]
+    if not chosen:
+        return []
+    rdir = out_dir / "replays"
+    rdir.mkdir(parents=True, exist_ok=True)
+    paths: list[str] = []
+    for idx, rec in enumerate(chosen, 1):
+        p = rdir / f"failure_{idx:02d}_{rec['game']}.jsonl"
+        p.write_text(json.dumps(rec, separators=(",", ":")) + "\n", encoding="utf-8")
+        paths.append(str(p))
+    return paths
+
+
+def _aggregate_runtime_stats(records: list[dict[str, Any]], candidate_id: str) -> dict[str, Any]:
+    p50_all: list[float] = []
+    p50_nw: list[float] = []
+    illegal = 0
+    decisions = 0
+    errors = 0
+    hangs = 0
+    faults = 0
+    ability_windows = 0
+    ability_plays = 0
+    card_plays = 0
+    for rec in records:
+        seats = rec["seats"]
+        if candidate_id not in seats:
+            continue
+        seat = 0 if seats[0] == candidate_id else 1
+        illegal += int(rec["illegal"][seat])
+        decisions += int(rec["decisions"][seat])
+        errors += int(rec["bot_errors"][seat])
+        hangs += int(rec["hangs"][seat])
+        if rec.get("fault") is not None:
+            faults += 1
+        ability_windows += int(rec.get("ability_windows", [0, 0])[seat])
+        ability_plays += int(rec.get("ability_plays", [0, 0])[seat])
+        card_plays += int(rec.get("card_plays", [0, 0])[seat])
+        lm = rec["latency_ms"][seat].get("p50")
+        nw = rec["non_wait_latency_ms"][seat].get("p50")
+        if lm is not None:
+            p50_all.append(float(lm))
+        if nw is not None:
+            p50_nw.append(float(nw))
+    return {
+        "latency_p50_ms": round(float(np.median(p50_all)), 2) if p50_all else None,
+        "non_wait_p50_ms": round(float(np.median(p50_nw)), 2) if p50_nw else None,
+        "illegal_actions": illegal,
+        "illegal_rate": round(illegal / max(decisions, 1), 6),
+        "bot_errors": errors,
+        "hangs": hangs,
+        "faults": faults,
+        "decisions": decisions,
+        "card_plays": card_plays,
+        "ability_windows": ability_windows,
+        "ability_plays": ability_plays,
+        "hero_ability_rate": round(ability_plays / ability_windows, 4) if ability_windows > 0 else None,
+    }
+
+
+@dataclass
+class EvalResult:
+    data: dict[str, Any]
+    records: list[dict[str, Any]] = field(default_factory=list, repr=False)
+    plots: list[Path] = field(default_factory=list)
+    failure_replays: list[str] = field(default_factory=list)
+
+    @property
+    def elo(self) -> float | None:
+        return self.data.get("elo")
+
+    @property
+    def elo_se(self) -> float | None:
+        return self.data.get("elo_se")
+
+    @property
+    def elo_ci95(self) -> list[float] | None:
+        return self.data.get("elo_ci95")
+
+    @property
+    def win_rate(self) -> float | None:
+        return self.data.get("meta_win_rate")
+
+    @property
+    def checks_passed(self) -> bool:
+        rt = self.data.get("runtime", {})
+        return int(rt.get("bot_errors", 0)) == 0 and int(rt.get("hangs", 0)) == 0 and int(rt.get("illegal_actions", 0)) == 0
+
+    def summary(self) -> dict[str, Any]:
+        return dict(self.data)
+
+    def metrics(self) -> dict[str, float]:
+        """Flat scalar dictionary ready for ``wandb.log()`` / TensorBoard."""
+        out: dict[str, float] = {}
+        if self.data.get("elo") is not None:
+            out["eval/elo"] = float(self.data["elo"])
+        if self.data.get("elo_se") is not None:
+            out["eval/elo_se"] = float(self.data["elo_se"])
+        if self.data.get("elo_ci95"):
+            out["eval/elo_lo"] = float(self.data["elo_ci95"][0])
+            out["eval/elo_hi"] = float(self.data["elo_ci95"][1])
+        if self.data.get("meta_win_rate") is not None:
+            out["eval/win_rate"] = float(self.data["meta_win_rate"])
+        rt = self.data.get("runtime", {})
+        for src_k, dst_k in (
+            ("illegal_rate", "eval/illegal_rate"),
+            ("latency_p50_ms", "eval/latency_p50_ms"),
+            ("non_wait_p50_ms", "eval/non_wait_p50_ms"),
+            ("hero_ability_rate", "eval/hero_ability_rate"),
+        ):
+            if rt.get(src_k) is not None:
+                out[dst_k] = float(rt[src_k])
+        for opp, st in (self.data.get("per_opponent") or {}).items():
+            if st.get("win_rate") is not None:
+                safe = opp.replace("-", "_")
+                out[f"eval/vs_{safe}_wr"] = float(st["win_rate"])
+        return out
+
+    def save_json(self, path: str | Path) -> Path:
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(self.data, indent=2), encoding="utf-8")
+        return p
+
+    def save_plots(self, out_dir: str | Path) -> list[Path]:
+        self.plots = save_eval_plots(self.data, out_dir)
+        return self.plots
+
+    def format_text(self) -> str:
+        d = self.data
+        lines = [
+            f"TowerBench Eval [Unofficial ELO Estimate] — snapshot {d['snapshot_id']}",
+            f"Mode: {d['mode'].capitalize()} ({d['mode_detail']}) | Games: {d['total_clean_games']} paired | "
+            f"Opponents: {', '.join(d['opponents'])}",
+        ]
+        if d.get("frozen_notice"):
+            lines.append(f"  {d['frozen_notice']}")
+        if d.get("version_mismatch_warning"):
+            lines.append(f"  WARNING: {d['version_mismatch_warning']}")
+        if d.get("custom_deck_unadjusted_matchups"):
+            lines.append("  Note: custom deck outside snapshot pool (deck counter-matchups unadjusted).")
+        lines.append("")
+        if d.get("elo") is not None and d.get("elo_ci95"):
+            half = 0.5 * (d["elo_ci95"][1] - d["elo_ci95"][0])
+            lines.append(f"  Estimated Elo:    {d['elo']:.0f} ± {half:.0f}   "
+                         f"(95% CI: {d['elo_ci95'][0]:.0f} .. {d['elo_ci95'][1]:.0f})")
+        else:
+            lines.append("  Estimated Elo:    uncalibrated (no matched snapshot reference games)")
+        if d.get("meta_win_rate") is not None and d.get("meta_win_rate_ci95"):
+            lines.append(f"  Meta Win Rate:    {100*d['meta_win_rate']:.1f}% "
+                         f"(95% CI: {100*d['meta_win_rate_ci95'][0]:.1f}% .. {100*d['meta_win_rate_ci95'][1]:.1f}%)")
+        rt = d.get("runtime", {})
+        p50 = f"{rt['latency_p50_ms']:.1f} ms" if rt.get("latency_p50_ms") is not None else "n/a"
+        nw = f"{rt['non_wait_p50_ms']:.1f} ms" if rt.get("non_wait_p50_ms") is not None else "n/a"
+        lines.append(f"  Latency (p50):    {p50} overall | {nw} non-WAIT | {rt.get('hangs', 0)} hangs (>{R.HANG_WATCHDOG_S:.1f}s)")
+        lines.append("")
+        for opp, st in (d.get("per_opponent") or {}).items():
+            wr = 100.0 * st["win_rate"] if st.get("win_rate") is not None else 0.0
+            lines.append(f"  vs {opp:<34s} {st['wins']:5.1f} / {st['games']:<4d} ({wr:5.1f}%)")
+        sat = [opp for opp, st in (d.get("per_opponent") or {}).items()
+               if st.get("games", 0) >= 10 and st.get("win_rate") in (0.0, 1.0)]
+        if sat and len(d.get("per_opponent") or {}) > 1:
+            non_sat = [o for o in d["per_opponent"] if o not in sat]
+            hint = f" (try --opponents {','.join(non_sat)} or a larger --budget for a tighter CI)" if non_sat else ""
+            lines.append(f"\n  Note: {len(sat)}/{len(d['per_opponent'])} opponents saturated at 0%/100%{hint}.")
+        return "\n".join(lines)
+
+
+@dataclass
+class CompareResult:
+    data: dict[str, Any]
+    candidate: EvalResult | None = None
+
+    @property
+    def improved(self) -> bool:
+        return bool(self.data.get("improved", False))
+
+    @property
+    def checks_passed(self) -> bool:
+        return bool(self.data.get("checks_passed", True))
+
+    @property
+    def delta_elo(self) -> float | None:
+        return self.data.get("delta_elo")
+
+    @property
+    def delta_ci95(self) -> list[float] | None:
+        return self.data.get("delta_ci95")
+
+    @property
+    def p_value(self) -> float:
+        return float(self.data.get("p_value", 1.0))
+
+    def to_dict(self) -> dict[str, Any]:
+        return dict(self.data)
+
+    def format_text(self) -> str:
+        d = self.data
+        verdict = "IMPROVED" if (self.improved and self.checks_passed) else "NOT IMPROVED"
+        de = f"{d['delta_elo']:+.1f}" if d.get("delta_elo") is not None else "n/a"
+        ci = f"[{d['delta_ci95'][0]:+.1f}, {d['delta_ci95'][1]:+.1f}]" if d.get("delta_ci95") else "n/a"
+        return (
+            f"TowerBench Compare ({d.get('kind', 'paired')}) — {verdict}\n"
+            f"  Delta Elo:     {de}  (95% CI: {ci})\n"
+            f"  p-value:       {d.get('p_value', 1.0):.4g}\n"
+            f"  Checks passed: {self.checks_passed}"
+        )
+
+
+class Evaluator:
+    """Reusable local evaluator caching reference opponents, decks, and a fixed seed schedule."""
+
+    def __init__(
+        self,
+        *,
+        deck: Deck | str | Path | dict[str, Any] | None = None,
+        opponents: str | list[str] | dict[str, Any] = "default",
+        budget: str = "standard",
+        games: int | None = None,
+        seed: int = 42,
+        snapshot: str = "auto",
+        install: str | Path | None = None,
+        tables: str | Path | None = None,
+        envs: int = 8,
+        save_failures: int = 5,
+        weights_dir: str | Path | None = None,
+        cache_dir: Path | None = None,
+        offline: bool = False,
+        allow_mismatch: bool = False,
+        hang_watchdog_s: float = R.HANG_WATCHDOG_S,
+        jvm_args=(),
+    ) -> None:
+        self.install, self.tables = auto_detect_crforge(install, tables)
+        self.envs = max(1, int(envs))
+        self.seed = int(seed)
+        self.save_failures = int(save_failures)
+        self.weights_dir = Path(weights_dir) if weights_dir is not None else None
+        self.cache_dir = cache_dir
+        self.offline = bool(offline)
+        self.allow_mismatch = bool(allow_mismatch)
+        self.hang_watchdog_s = float(hang_watchdog_s)
+        self.jvm_args = tuple(jvm_args)
+
+        if games is not None:
+            self.n_games = max(2, int(games))
+        else:
+            if budget not in BUDGET_GAMES:
+                raise ValueError(f"unknown budget {budget!r}; choose from {list(BUDGET_GAMES)} or pass games=N")
+            self.n_games = BUDGET_GAMES[budget]
+        if self.n_games % 2 == 1:
+            self.n_games += 1  # paired games require an even count
+
+        self.resolved = REF.resolve_snapshot(
+            snapshot=snapshot,
+            tables=self.tables,
+            offline=self.offline,
+            allow_mismatch=self.allow_mismatch,
+            cache_dir=self.cache_dir,
+        )
+        self.snapshot = self.resolved.data
+
+        # Build deck pool from snapshot
+        self.pool: dict[str, dict[str, Any]] = {}
+        self.deck_slugs: list[str] = []
+        self.deck_weights: list[float] = []
+        self._deck_canon_to_slug: dict[Any, str] = {}
+        for d in self.resolved.decks:
+            dk = Deck.from_dict(d, tables=self.tables)
+            slug = str(d.get("slug") or dk.name)
+            self.pool[slug] = dk.to_pool_entry(slug)
+            self.deck_slugs.append(slug)
+            self.deck_weights.append(float(d.get("weight", 1.0)))
+            self._deck_canon_to_slug[dk.canonical_key()] = slug
+        w_arr = np.asarray(self.deck_weights, dtype=float)
+        self.deck_probs = w_arr / np.sum(w_arr)
+
+        # Specialist vs Generalist deck setup
+        self.user_deck: Deck | None = None
+        self.matched_pool_slug: str | None = None
+        if deck is not None:
+            self.user_deck = Deck.parse(deck, tables=self.tables, pool_decks=self.resolved.decks)
+            self.matched_pool_slug = self._deck_canon_to_slug.get(self.user_deck.canonical_key())
+            self.pool["__user_deck__"] = self.user_deck.to_pool_entry("__user_deck__")
+
+        # Resolve and cache opponent roster entries once
+        self.opponent_entries: list[dict[str, Any]] = self._init_opponents(opponents)
+        self.opponent_ids: list[str] = [e["id"] for e in self.opponent_entries]
+        self._schedule_specs: list[GameSpec] = self._build_schedule()
+
+    def _init_opponents(self, opponents: str | list[str] | dict[str, Any]) -> list[dict[str, Any]]:
+        if isinstance(opponents, dict):
+            return [{"id": str(name), "bot": make(bot)} for name, bot in opponents.items()]
+
+        refs = self.resolved.reference_opponents
+        selected_specs: list[dict[str, Any]] = []
+        if isinstance(opponents, str):
+            if opponents == "default":
+                selected_specs = [r for r in refs if r.get("default", False)]
+            elif opponents == "onnx":
+                selected_specs = [r for r in refs if r.get("runtime") == "onnxruntime"]
+            elif opponents == "all":
+                selected_specs = list(refs)
+            else:
+                wanted = [x.strip() for x in opponents.split(",") if x.strip()]
+                by_id = {r["id"]: r for r in refs}
+                for w in wanted:
+                    if w in by_id:
+                        selected_specs.append(by_id[w])
+                    elif ":" in w:
+                        return [{"id": w, "bot": make(w)}]
+                    else:
+                        raise KeyError(f"unknown reference opponent {w!r}; available: {sorted(by_id)}")
+        else:
+            by_id = {r["id"]: r for r in refs}
+            for item in opponents:
+                if isinstance(item, str) and item in by_id:
+                    selected_specs.append(by_id[item])
+                elif isinstance(item, str) and ":" in item:
+                    selected_specs.append({"_custom_id": item, "_custom_bot": make(item)})
+                elif isinstance(item, Bot) or callable(item):
+                    selected_specs.append({"_custom_id": f"opp_{len(selected_specs)}", "_custom_bot": make(item)})
+                else:
+                    raise KeyError(f"unknown opponent {item!r}")
+
+        if not selected_specs:
+            raise ValueError(f"no opponents matched {opponents!r}")
+
+        entries: list[dict[str, Any]] = []
+        for spec in selected_specs:
+            if "_custom_bot" in spec:
+                entries.append({"id": spec["_custom_id"], "bot": spec["_custom_bot"]})
+            else:
+                entries.append(build_reference_roster_entry(
+                    spec, tables=self.tables, cache_dir=self.cache_dir,
+                    weights_dir=self.weights_dir, offline=self.offline,
+                ))
+        return entries
+
+    def _build_schedule(self) -> list[GameSpec]:
+        """Deterministic Common-Random-Numbers paired schedule across selected opponents."""
+        n_pairs = self.n_games // 2
+        rng = np.random.default_rng(self.seed)
+        specs: list[GameSpec] = []
+        n_opp = len(self.opponent_ids)
+        for p_idx in range(n_pairs):
+            opp_id = self.opponent_ids[p_idx % n_opp]
+            opp_deck = str(rng.choice(self.deck_slugs, p=self.deck_probs))
+            if self.user_deck is not None:
+                cand_deck = "__user_deck__"
+            else:
+                cand_deck = str(rng.choice(self.deck_slugs, p=self.deck_probs))
+            seed_bytes = hashlib.sha256(f"tb-local:{self.seed}:{p_idx}:{opp_id}:{cand_deck}:{opp_deck}".encode()).digest()
+            bseed = int.from_bytes(seed_bytes[:8], "big") & 0x7FFFFFFF
+            m_id = f"p{p_idx:04d}_{opp_id}"
+            specs.append(GameSpec(run="local", game=f"{m_id}_s0", matchup=m_id, pair=("__cand__", opp_id),
+                                  seed=bseed, seats=("__cand__", opp_id), decks=(cand_deck, opp_deck)))
+            specs.append(GameSpec(run="local", game=f"{m_id}_s1", matchup=m_id, pair=("__cand__", opp_id),
+                                  seed=bseed, seats=(opp_id, "__cand__"), decks=(opp_deck, cand_deck)))
+        return specs
+
+    def evaluate(
+        self,
+        bot: str | Bot | Any,
+        *,
+        name: str | None = None,
+        out_dir: str | Path | None = None,
+        plots: bool = False,
+        resume: bool = False,
+        log=None,
+    ) -> EvalResult:
+        """Evaluate ``bot`` (live instance, callable, or ``module:fn`` string) on the fixed schedule."""
+        bot_name = name or (bot if isinstance(bot, str) else getattr(bot, "__name__", type(bot).__name__))
+        cand_bot = make(bot)
+        roster = {"bots": [{"id": "__cand__", "bot": cand_bot}, *self.opponent_entries]}
+        out_jsonl = (Path(out_dir) / "games.jsonl") if out_dir is not None else None
+        if out_jsonl is not None and out_jsonl.exists() and not resume:
+            out_jsonl.unlink()
+        log_stream = log if log is not None else io.StringIO()
+
+        run_out = runner.play(
+            self._schedule_specs,
+            roster,
+            self.pool,
+            install=self.install,
+            tables=self.tables,
+            out_path=out_jsonl,
+            envs=self.envs,
+            jvm_args=self.jvm_args,
+            log=log_stream,
+            deadline_ms=None,
+            hang_watchdog_s=self.hang_watchdog_s,
+            expected_data_version=None,
+            return_records=True,
+        )
+        if resume and out_jsonl is not None and out_jsonl.exists():
+            scheduled_ids = {g.game for g in self._schedule_specs}
+            records = []
+            for ln in out_jsonl.read_text(encoding="utf-8").splitlines():
+                if not ln.strip():
+                    continue
+                try:
+                    rec = json.loads(ln)
+                    if rec.get("game") in scheduled_ids:
+                        records.append(rec)
+                except json.JSONDecodeError:
+                    continue
+        else:
+            records = run_out["records"]
+        runtime = _aggregate_runtime_stats(records, "__cand__")
+
+        if self.user_deck is not None:
+            fit = LF.fit_specialist_local(
+                records, "__cand__", self.snapshot, matched_pool_slug=self.matched_pool_slug,
+            )
+            mode_detail = self.user_deck.name
+        else:
+            fit = LF.fit_generalist_local(records, "__cand__", self.snapshot)
+            mode_detail = f"{len(self.deck_slugs)} meta decks"
+
+        # Disable calibrated Elo when version mismatch warning is active
+        if self.resolved.version_mismatch_warning:
+            fit["calibrated"] = False
+            fit["elo"] = None
+            fit["elo_se"] = None
+            fit["elo_ci95"] = None
+
+        ref_elos = {
+            r["id"]: {"elo": r.get("snapshot_elo"), "elo_se": r.get("snapshot_elo_se")}
+            for r in self.resolved.reference_opponents
+            if r["id"] in self.opponent_ids
+        }
+        compact_outcomes = LF._extract_cand_games(records, "__cand__")
+
+        summary_data: dict[str, Any] = {
+            "unofficial_elo_estimate": True,
+            "bot": bot_name,
+            "snapshot_id": self.resolved.snapshot_id,
+            "snapshot_source": self.resolved.source,
+            "game_data": self.resolved.game_data,
+            "frozen_notice": self.resolved.frozen_notice,
+            "version_mismatch_warning": self.resolved.version_mismatch_warning,
+            "seed": self.seed,
+            "games_scheduled": len(self._schedule_specs),
+            "opponents": list(self.opponent_ids),
+            "reference_elos": ref_elos,
+            "mode_detail": mode_detail,
+            "deck": self.user_deck.to_crforge_json() if self.user_deck is not None else None,
+            "runtime": runtime,
+            "outcomes": compact_outcomes,
+            **fit,
+        }
+
+        res = EvalResult(data=summary_data, records=records)
+        if out_dir is not None:
+            odir = Path(out_dir)
+            odir.mkdir(parents=True, exist_ok=True)
+            res.failure_replays = _save_failure_replays(records, "__cand__", odir, self.save_failures)
+            summary_data["failure_replays"] = res.failure_replays
+            res.save_json(odir / "summary.json")
+            if plots:
+                res.save_plots(odir)
+        return res
+
+    def compare(
+        self,
+        candidate: str | Bot | Any | EvalResult,
+        baseline: str | Path | dict[str, Any] | EvalResult | Bot,
+        *,
+        min_delta_elo: float = 0.0,
+        alpha: float = 0.05,
+    ) -> CompareResult:
+        """Compare ``candidate`` against a saved baseline result (or live baseline bot) on matched seeds."""
+        if isinstance(baseline, EvalResult):
+            base_data = baseline.summary()
+        elif isinstance(baseline, dict):
+            base_data = baseline
+        elif isinstance(baseline, (str, Path)) and Path(baseline).exists():
+            base_data = json.loads(Path(baseline).read_text(encoding="utf-8"))
+        else:
+            base_data = self.evaluate(baseline).summary()
+
+        cand_res = candidate if isinstance(candidate, EvalResult) else self.evaluate(candidate)
+        cand_data = cand_res.summary()
+
+        stats = LF.paired_compare_outcomes(
+            cand_data.get("outcomes", []),
+            base_data.get("outcomes", []),
+            cand_elo=cand_data.get("elo"),
+            base_elo=base_data.get("elo"),
+            min_delta_elo=min_delta_elo,
+            alpha=alpha,
+        )
+        out = {
+            "kind": "matched_seed_reference",
+            "candidate_bot": cand_data.get("bot"),
+            "baseline_bot": base_data.get("bot"),
+            "candidate_elo": cand_data.get("elo"),
+            "baseline_elo": base_data.get("elo"),
+            "checks_passed": cand_res.checks_passed,
+            **stats,
+        }
+        return CompareResult(data=out, candidate=cand_res)
+
+
+def test(
+    bot: str | Bot | Any,
+    *,
+    deck: Deck | str | Path | dict[str, Any] | None = None,
+    snapshot: str = "auto",
+    install: str | Path | None = None,
+    tables: str | Path | None = None,
+    offline: bool = False,
+    allow_mismatch: bool = True,
+    hang_watchdog_s: float = R.HANG_WATCHDOG_S,
+    jvm_args=(),
+    name: str | None = None,
+) -> TestResult:
+    """Run the 8-point ``towerbench test`` diagnostic & fair-play suite on ``bot``."""
+    inst, tab = auto_detect_crforge(install, tables)
+    resolved = REF.resolve_snapshot(snapshot=snapshot, tables=tab, offline=offline, allow_mismatch=allow_mismatch)
+    parsed_deck = Deck.parse(deck, tables=tab, pool_decks=resolved.decks) if deck is not None else None
+    return run_diagnostics(
+        bot,
+        deck=parsed_deck,
+        snapshot_decks=resolved.decks,
+        install=inst,
+        tables=tab,
+        game_data=REF.detect_tables_info(tab)["game_data"],
+        bot_name=name,
+        hang_watchdog_s=hang_watchdog_s,
+        jvm_args=jvm_args,
+    )
+
+
+def compare(
+    candidate: str | Path | dict[str, Any] | EvalResult,
+    baseline: str | Path | dict[str, Any] | EvalResult,
+    *,
+    min_delta_elo: float = 0.0,
+    alpha: float = 0.05,
+) -> CompareResult:
+    """Compare two already-computed evaluation results (``summary.json`` paths, dicts, or ``EvalResult``s)."""
+    def _load(x):
+        if isinstance(x, EvalResult):
+            return x.summary(), x.checks_passed
+        if isinstance(x, dict):
+            rt = x.get("runtime", {})
+            ok = int(rt.get("bot_errors", 0)) == 0 and int(rt.get("hangs", 0)) == 0 and int(rt.get("illegal_actions", 0)) == 0
+            return x, ok
+        d = json.loads(Path(x).read_text(encoding="utf-8"))
+        rt = d.get("runtime", {})
+        ok = int(rt.get("bot_errors", 0)) == 0 and int(rt.get("hangs", 0)) == 0 and int(rt.get("illegal_actions", 0)) == 0
+        return d, ok
+
+    cand_d, cand_ok = _load(candidate)
+    base_d, _ = _load(baseline)
+    stats = LF.paired_compare_outcomes(
+        cand_d.get("outcomes", []),
+        base_d.get("outcomes", []),
+        cand_elo=cand_d.get("elo"),
+        base_elo=base_d.get("elo"),
+        min_delta_elo=min_delta_elo,
+        alpha=alpha,
+    )
+    return CompareResult(data={
+        "kind": "matched_seed_reference",
+        "candidate_bot": cand_d.get("bot"),
+        "baseline_bot": base_d.get("bot"),
+        "candidate_elo": cand_d.get("elo"),
+        "baseline_elo": base_d.get("elo"),
+        "checks_passed": cand_ok,
+        **stats,
+    })
+
+
+def head_to_head(
+    candidate: str | Bot | Any,
+    baseline: str | Bot | Any,
+    *,
+    deck: Deck | str | Path | dict[str, Any] | None = None,
+    games: int = 100,
+    seed: int = 42,
+    min_delta_elo: float = 0.0,
+    alpha: float = 0.05,
+    snapshot: str = "auto",
+    install: str | Path | None = None,
+    tables: str | Path | None = None,
+    envs: int = 8,
+    offline: bool = False,
+    allow_mismatch: bool = True,
+    hang_watchdog_s: float = R.HANG_WATCHDOG_S,
+    jvm_args=(),
+) -> CompareResult:
+    """Run direct seat-swapped head-to-head games between ``candidate`` and ``baseline``."""
+    inst, tab = auto_detect_crforge(install, tables)
+    resolved = REF.resolve_snapshot(snapshot=snapshot, tables=tab, offline=offline, allow_mismatch=allow_mismatch)
+    pool: dict[str, dict[str, Any]] = {}
+    slugs: list[str] = []
+    weights: list[float] = []
+    for d in resolved.decks:
+        dk = Deck.from_dict(d, tables=tab)
+        slug = str(d.get("slug") or dk.name)
+        pool[slug] = dk.to_pool_entry(slug)
+        slugs.append(slug)
+        weights.append(float(d.get("weight", 1.0)))
+    probs = np.asarray(weights, dtype=float)
+    probs = probs / np.sum(probs)
+
+    user_deck = Deck.parse(deck, tables=tab, pool_decks=resolved.decks) if deck is not None else None
+    if user_deck is not None:
+        pool["__user_deck__"] = user_deck.to_pool_entry("__user_deck__")
+
+    n_pairs = max(1, int(games) // 2)
+    rng = np.random.default_rng(seed)
+    specs: list[GameSpec] = []
+    for p_idx in range(n_pairs):
+        d_b = str(rng.choice(slugs, p=probs))
+        d_c = "__user_deck__" if user_deck is not None else str(rng.choice(slugs, p=probs))
+        bseed = int.from_bytes(hashlib.sha256(f"tb-h2h:{seed}:{p_idx}:{d_c}:{d_b}".encode()).digest()[:8], "big") & 0x7FFFFFFF
+        mid = f"h2h_{p_idx:04d}"
+        specs.append(GameSpec(run="h2h", game=f"{mid}_s0", matchup=mid, pair=("__cand__", "__base__"),
+                              seed=bseed, seats=("__cand__", "__base__"), decks=(d_c, d_b)))
+        specs.append(GameSpec(run="h2h", game=f"{mid}_s1", matchup=mid, pair=("__cand__", "__base__"),
+                              seed=bseed, seats=("__base__", "__cand__"), decks=(d_b, d_c)))
+
+    roster = {
+        "bots": [
+            {"id": "__cand__", "bot": make(candidate)},
+            {"id": "__base__", "bot": make(baseline)},
+        ]
+    }
+    res = runner.play(
+        specs, roster, pool, install=inst, tables=tab, out_path=None, envs=envs,
+        jvm_args=jvm_args, log=io.StringIO(), deadline_ms=None,
+        hang_watchdog_s=hang_watchdog_s, expected_data_version=None, return_records=True,
+    )
+    recs = res["records"]
+    rt = _aggregate_runtime_stats(recs, "__cand__")
+    checks_ok = rt["bot_errors"] == 0 and rt["hangs"] == 0 and rt["illegal_actions"] == 0
+    stats = LF.head_to_head_stats(recs, "__cand__", "__base__", min_delta_elo=min_delta_elo, alpha=alpha)
+    return CompareResult(data={
+        "kind": "head_to_head",
+        "seed": seed,
+        "checks_passed": checks_ok,
+        "runtime": rt,
+        **stats,
+    })
+
+
+def list_decks(
+    *,
+    snapshot: str = "auto",
+    tables: str | Path | None = None,
+    offline: bool = False,
+) -> list[dict[str, Any]]:
+    """Return the exact decks and meta weights of the resolved TowerBench snapshot."""
+    resolved = REF.resolve_snapshot(snapshot=snapshot, tables=tables, offline=offline, allow_mismatch=True)
+    return list(resolved.decks)
+
+
+def list_snapshots(*, offline: bool = False) -> dict[str, Any]:
+    """Return all available active and frozen TowerBench editions."""
+    return REF.list_snapshots(offline=offline)

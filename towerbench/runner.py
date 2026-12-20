@@ -53,7 +53,8 @@ def ladder_config():
                         tower_level=R.TOWER_LEVEL, mask_version=R.MASK_VERSION)
 
 
-def make_vector(count: int, install: str, tables: str, fields: bool, jvm_args=()):
+def make_vector(count: int, install: str, tables: str, fields: bool, jvm_args=(),
+                expected_data_version: str | None = R.GAME_DATA):
     from crforge_env import VectorBattle
 
     threads = int(os.environ.get("TB_ORACLE_THREADS", "1"))
@@ -63,8 +64,8 @@ def make_vector(count: int, install: str, tables: str, fields: bool, jvm_args=()
     # every battle until its last game ends. A finished battle's next episode is never read.
     if v.schema.play_delay_ticks != R.COMMAND_DELAY_TICKS:
         raise RuntimeError(f"command delay {v.schema.play_delay_ticks} != {R.COMMAND_DELAY_TICKS}")
-    if v.data_version != R.GAME_DATA:
-        raise RuntimeError(f"tables are data version {v.data_version}, not {R.GAME_DATA}")
+    if expected_data_version is not None and v.data_version != expected_data_version:
+        raise RuntimeError(f"tables are data version {v.data_version}, not {expected_data_version}")
     return v
 
 
@@ -108,12 +109,12 @@ def done_games(path: Path) -> set[str]:
 
 
 def latency_stats(ms: list[float]) -> dict:
-    """Mean, 95th percentile and maximum of one seat's decision times, in ms."""
+    """Mean, median (p50), 95th percentile and maximum of one seat's decision times, in ms."""
     if not ms:
-        return {"mean": None, "p95": None, "max": None}
+        return {"mean": None, "p50": None, "p95": None, "max": None}
     a = np.asarray(ms, float)
-    return {"mean": round(float(a.mean()), 2), "p95": round(float(np.percentile(a, 95)), 2),
-            "max": round(float(a.max()), 2)}
+    return {"mean": round(float(a.mean()), 2), "p50": round(float(np.percentile(a, 50)), 2),
+            "p95": round(float(np.percentile(a, 95)), 2), "max": round(float(a.max()), 2)}
 
 
 def hardware() -> dict:
@@ -154,42 +155,61 @@ def hardware() -> dict:
 
 
 def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
-         out_path: str | Path, envs: int = 16, jvm_args=(), log=sys.stderr,
-         deadline_ms: float | None = R.DECISION_DEADLINE_MS) -> dict:
-    """Plays ``games``. ``deadline_ms`` is the per-decision limit; with ``None`` decisions are
-    timed but none is forfeited (for tests and checks only)."""
-    out_path = Path(out_path)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    skip = done_games(out_path)
+         out_path: str | Path | None, envs: int = 16, jvm_args=(), log=sys.stderr,
+         deadline_ms: float | None = None,
+         hang_watchdog_s: float | None = R.HANG_WATCHDOG_S,
+         expected_data_version: str | None = R.GAME_DATA,
+         return_records: bool = False) -> dict:
+    """Plays ``games``.
+
+    By default ``deadline_ms=None`` runs deterministically without auto-forfeiting minor per-tick
+    lag spikes; when an explicit ``deadline_ms`` is passed, calls exceeding it are forfeited to
+    ``WAIT`` as before. ``hang_watchdog_s`` (default ``rules.HANG_WATCHDOG_S``, 3.0 s) aborts and
+    flags genuinely frozen bot calls as hang faults for review."""
+    if out_path is not None:
+        out_path = Path(out_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        skip = done_games(out_path)
+    else:
+        skip = set()
     todo = [g for g in games if g.game not in skip]
     log.write(f"[runner] {len(games)} games, {len(skip)} already written, {len(todo)} to play\n")
     if not todo:
-        return {"played": 0}
+        res = {"played": 0}
+        if return_records:
+            res["records"] = []
+        return res
     entries = {b["id"]: b for b in roster["bots"]}
     needed = sorted({b for g in todo for b in g.seats})
     fields = any(entries[b].get("needs_fields", False) for b in needed)
     n = min(envs, len(todo))
-    v = make_vector(n, install, tables, fields, jvm_args)
+    v = make_vector(n, install, tables, fields, jvm_args, expected_data_version=expected_data_version)
     registry = None
     if fields:
         from crforge_env.fields import Registry
 
         registry = Registry.from_metadata(v.metadata["fields"])
-    bots, views = {}, {}
+    bots, views, oracles = {}, {}, {}
     for b in needed:
         t0 = time.time()
-        bots[b] = make(entries[b]["factory"], entries[b].get("args"))
+        if "bot" in entries[b] and entries[b]["bot"] is not None:
+            bots[b] = make(entries[b]["bot"])
+        else:
+            bots[b] = make(entries[b]["factory"], entries[b].get("args"))
         if entries[b].get("vocabulary") and entries[b]["vocabulary"] != v.data_version:
             from .vocab import VocabRemap
 
             bots[b] = VocabRemap(bots[b], entries[b]["vocabulary"])
         view = BotView(v, fields=bool(entries[b].get("needs_fields")))
         views[b] = view
-        reg = None if registry is None or not entries[b].get("needs_fields") else             PublicRegistry(registry, entries[b].get("hidden_reads", ()))
+        reg = None if registry is None or not entries[b].get("needs_fields") else \
+            PublicRegistry(registry, entries[b].get("hidden_reads", ()))
         if entries[b].get("needs_oracle"):
             from .lookahead import PublicLookahead
 
             oracle = PublicLookahead(v, reseed=int(entries[b].get("oracle_reseed", 20261217)))
+            oracle._set_allowed(())
+            oracles[b] = oracle
             bots[b].bind(view, reg, oracle)
         else:
             bots[b].bind(view, reg)
@@ -207,9 +227,12 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
     s = v.schema
     info = s.info
     pin = pins(v)
+    first_ability = getattr(s, "ability", lambda k: 1 + 4 * 18 * 32 + k)(0) if hasattr(s, "ability") else 1 + 4 * 18 * 32
     played = 0
+    collected: list[dict] = []
     t_start = time.time()
-    with open(out_path, "a", encoding="utf-8") as out:
+    out_ctx = open(out_path, "a", encoding="utf-8") if out_path is not None else None
+    try:
         for w in range(0, len(todo), n):
             wave = todo[w:w + n]
             real = len(wave)
@@ -219,9 +242,13 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
                     [x[0] for x in setups[0]], [x[0] for x in setups[1]],
                     [x[1] for x in setups[0]], [x[1] for x in setups[1]],
                     [x[2] for x in setups[0]], [x[2] for x in setups[1]])
+            bot_wave_seats = {b: [] for b in bots}
+            for i, g in enumerate(wave):
+                for seat in (0, 1):
+                    bot_wave_seats[g.seats[seat]].append((i, seat))
             for b, view in views.items():  # each bot sees its own seats' rows only
                 view._clear()
-                own = [(i, seat) for i, g in enumerate(wave) for seat in (0, 1) if g.seats[seat] == b]
+                own = bot_wave_seats[b]
                 if own:
                     view._fill(v.observations, v.masks, *map(np.array, zip(*own)))
             recs = []
@@ -230,19 +257,28 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
                 slots = (setups[0][i][1], setups[1][i][1])
                 towers = (setups[0][i][2].towers, setups[1][i][2].towers)
                 for seat in (0, 1):
-                    # Hide opponent deck, opponent slot flags, and schedule ID (which can encode deck IDs)
-                    # at startup: bots only see their own deck and discover opponent cards as played.
-                    seat_decks = (decks[0], []) if seat == 0 else ([], decks[1])
-                    seat_slots = (slots[0], []) if seat == 0 else ([], slots[1])
+                    # Fair-play Game metadata: own deck, own slots, own tower, visible opponent tower only.
                     opaque_id = f"g{played + i}"
-                    bots[g.seats[seat]].begin(i, seat, Game(opaque_id, seat, seat_decks, seat_slots, towers,
-                                                            seat_rng(g.seed, seat, g.seats[seat])))
+                    bots[g.seats[seat]].begin(
+                        i, seat,
+                        Game(
+                            opaque_id, seat,
+                            tuple(decks[seat]), tuple(slots[seat]),
+                            towers[seat], towers[1 - seat],
+                            seat_rng(g.seed, seat, g.seats[seat]),
+                        ),
+                    )
                 recs.append({"actions": [[], []], "hashes": [], "illegal": [0, 0],
                              "bot_errors": [0, 0], "error_msgs": [], "t0": time.time(),
-                             "late": [0, 0], "ms": [[], []], "warmup_ms": [None, None]})
+                             "late": [0, 0], "ms": [[], []], "non_wait_ms": [[], []],
+                             "card_plays": [0, 0], "ability_windows": [0, 0], "ability_plays": [0, 0],
+                             "hangs": [0, 0], "hang_msgs": [], "hang_fault": None,
+                             "warmup_ms": [None, None]})
             active = np.zeros(n, bool)
             active[:real] = True
-            seat_bots = np.array([[g.seats[0], g.seats[1]] for g in padded])
+            # Precompute per-bot (env, seat) arrays per wave; filter by active[e] each tick.
+            bot_e = {b: np.array([e for e, _ in pairs], np.int32) for b, pairs in bot_wave_seats.items()}
+            bot_s = {b: np.array([st for _, st in pairs], np.int32) for b, pairs in bot_wave_seats.items()}
             steps = 0
             while active.any():
                 ticks = v.infos[:, info["tick"]].copy()
@@ -250,24 +286,31 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
                 for i in live:
                     if ticks[i] % R.HASH_EVERY_TICKS == 0:
                         recs[i]["hashes"].append([int(ticks[i]), obs_hash(v, i)])
+                    if v.masks.shape[-1] > first_ability:
+                        for seat in (0, 1):
+                            if np.any(v.masks[i, seat, first_ability:] != 0):
+                                recs[i]["ability_windows"][seat] += 1
                 acts = np.zeros((n, 2), np.int32)
                 for b, bot in bots.items():
-                    rows_e, rows_s = [], []
-                    for seat in (0, 1):
-                        sel = live[seat_bots[live, seat] == b]
-                        rows_e.append(sel)
-                        rows_s.append(np.full(len(sel), seat))
-                    e = np.concatenate(rows_e)
-                    if not len(e):
+                    be = bot_e[b]
+                    if not len(be):
                         continue
-                    e_all, st_all = e, np.concatenate(rows_s)
+                    keep = active[be]
+                    if not keep.any():
+                        continue
+                    e_all, st_all = be[keep], bot_s[b][keep]
                     views[b]._fill(v.observations, v.masks, e_all, st_all)  # before the clock starts
                     size = batch[b] or len(e_all)
+                    oracle = oracles.get(b)
                     for c in range(0, len(e_all), size):
                         e, st = e_all[c:c + size], st_all[c:c + size]
+                        if oracle is not None:
+                            oracle._set_allowed(zip(e.tolist(), st.tolist()))
                         t_call = time.perf_counter()
                         try:
                             a = np.asarray(bot.act(e, st), np.int32)
+                            if a.shape != (len(e),):
+                                raise ValueError(f"act() returned shape {a.shape}, expected ({len(e)},)")
                             ms = (time.perf_counter() - t_call) * 1000.0
                             for (ee, ss, msg) in getattr(bot, "row_errors", []) or []:
                                 recs[ee]["bot_errors"][ss] += 1
@@ -281,7 +324,11 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
                                 recs[ee]["bot_errors"][ss] += 1
                                 if len(recs[ee]["error_msgs"]) < 3:
                                     recs[ee]["error_msgs"].append([int(ticks[ee]), ss, msg])
+                        finally:
+                            if oracle is not None:
+                                oracle._set_allowed(())
                         late = deadline_ms is not None and ms > deadline_ms
+                        hung = hang_watchdog_s is not None and ms > hang_watchdog_s * 1000.0
                         for k, (ee, ss) in enumerate(zip(e.tolist(), st.tolist())):
                             if recs[ee]["warmup_ms"][ss] is None:
                                 # the seat's first decision of the game (warm-up, model load) is
@@ -289,32 +336,58 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
                                 recs[ee]["warmup_ms"][ss] = round(ms, 2)
                                 continue
                             recs[ee]["ms"][ss].append(ms)
+                            if int(a[k]) != s.wait:
+                                recs[ee]["non_wait_ms"][ss].append(ms)
+                            if hung:
+                                recs[ee]["hangs"][ss] += 1
+                                if len(recs[ee]["hang_msgs"]) < 3:
+                                    recs[ee]["hang_msgs"].append([int(ticks[ee]), ss, round(ms, 2)])
+                                if recs[ee]["hang_fault"] is None:
+                                    recs[ee]["hang_fault"] = {
+                                        "kind": "hang_watchdog",
+                                        "signature": f"seat{ss}_hang",
+                                        "tick": int(ticks[ee]),
+                                        "ms": round(ms, 2),
+                                    }
+                                log.write(f"[runner] hang watchdog: {wave[ee].game} seat {ss} ({b}) "
+                                          f"took {ms:.1f} ms (> {hang_watchdog_s * 1000.0:.0f} ms) "
+                                          f"at tick {int(ticks[ee])}\n")
                             if late:  # forfeited: the wait is applied, the late answer dropped
                                 recs[ee]["late"][ss] += 1
                                 a[k] = s.wait
                         acts[e, st] = a
                 for i in live:
                     for seat in (0, 1):
-                        if acts[i, seat] != s.wait:
-                            recs[i]["actions"][seat].append([int(ticks[i]), int(acts[i, seat])])
+                        act_val = int(acts[i, seat])
+                        if act_val != s.wait:
+                            recs[i]["actions"][seat].append([int(ticks[i]), act_val])
+                            if act_val >= first_ability:
+                                recs[i]["ability_plays"][seat] += 1
+                            else:
+                                recs[i]["card_plays"][seat] += 1
                 v.step(acts)
                 steps += 1
                 for i in live:
                     for seat in (0, 1):
                         recs[i]["illegal"][seat] += int(v.infos[i, info[f"illegal_{seat}"]])
-                    if not v.dones[i] and steps < R.MAX_DECISIONS:
+                    hung_out = recs[i]["hang_fault"] is not None
+                    if not v.dones[i] and steps < R.MAX_DECISIONS and not hung_out:
                         continue
                     active[i] = False
                     g = wave[i]
                     row = v.infos[i]
                     winner = int(row[info["winner"]])
-                    if winner in (0, 1):
+                    if hung_out:
+                        result, score = "none", None
+                    elif winner in (0, 1):
                         result, score = f"seat{winner}", 1.0 - winner
                     elif winner == s.winner_draw:
                         result, score = "draw", 0.5
                     else:
                         result, score = "none", None
                     fault = v.fault(i)
+                    fault_rec = ({"kind": fault.kind, "signature": fault.signature, "tick": fault.tick}
+                                 if fault is not None else recs[i]["hang_fault"])
                     end_tick = int(row[info["tick"]])
                     r = recs[i]
                     r["hashes"].append([end_tick, obs_hash(v, i)])
@@ -324,20 +397,32 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
                         "towers": [setups[0][i][2].towers, setups[1][i][2].towers],
                         "result": result, "score_seat0": score,
                         "crowns": [int(row[info["crowns_0"]]), int(row[info["crowns_1"]])],
-                        "end_tick": end_tick, "truncated": bool(row[info["truncated"]]) or not v.dones[i],
-                        "fault": None if fault is None else {"kind": fault.kind, "signature": fault.signature,
-                                                             "tick": fault.tick},
+                        "end_tick": end_tick,
+                        "truncated": bool(row[info["truncated"]]) or not v.dones[i] or hung_out,
+                        "fault": fault_rec,
                         "illegal": r["illegal"], "bot_errors": r["bot_errors"], "error_msgs": r["error_msgs"],
                         "bot_stats": [bots[g.seats[seat]].game_stats(i, seat) for seat in (0, 1)],
                         "deadline_ms": deadline_ms,
-                        "decisions": [len(r["ms"][0]), len(r["ms"][1])], "late": r["late"],
+                        "hang_watchdog_s": hang_watchdog_s,
+                        "decisions": [len(r["ms"][0]), len(r["ms"][1])],
+                        "non_wait_decisions": [len(r["non_wait_ms"][0]), len(r["non_wait_ms"][1])],
+                        "card_plays": r["card_plays"],
+                        "ability_windows": r["ability_windows"],
+                        "ability_plays": r["ability_plays"],
+                        "late": r["late"],
+                        "hangs": r["hangs"], "hang_msgs": r["hang_msgs"],
                         "latency_ms": [latency_stats(r["ms"][0]), latency_stats(r["ms"][1])],
+                        "non_wait_latency_ms": [latency_stats(r["non_wait_ms"][0]),
+                                                latency_stats(r["non_wait_ms"][1])],
                         "warmup_ms": r["warmup_ms"], "hardware": hw,
                         "wall_s": round(time.time() - r["t0"], 1),
                         "pins": pin, "actions": r["actions"], "state_hashes": r["hashes"],
                     }
-                    out.write(json.dumps(record, separators=(",", ":")) + "\n")
-                    out.flush()
+                    if out_ctx is not None:
+                        out_ctx.write(json.dumps(record, separators=(",", ":")) + "\n")
+                        out_ctx.flush()
+                    if return_records:
+                        collected.append(record)
                     for seat in (0, 1):
                         bots[g.seats[seat]].end(i, seat)
                     played += 1
@@ -345,6 +430,12 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
             log.write(f"[runner] wave {w // n + 1}: {played}/{len(todo)} games, {el:.0f} s, "
                       f"{el / max(played, 1):.1f} s/game\n")
             log.flush()
-    v.close()
-    return {"played": played, "seconds": time.time() - t_start, "hardware": hw,
-            "bots": {b: bots[b].describe() for b in bots}}
+    finally:
+        if out_ctx is not None:
+            out_ctx.close()
+        v.close()
+    res = {"played": played, "seconds": time.time() - t_start, "hardware": hw,
+           "bots": {b: bots[b].describe() for b in bots}}
+    if return_records:
+        res["records"] = collected
+    return res

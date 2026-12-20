@@ -1,0 +1,214 @@
+"""Author-facing CLI for ``towerbench-eval`` (``test``, ``eval``, ``compare``, ``decks``, ``snapshots``)."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import sdk
+
+
+def _emit_json(data: dict | list, dest: str | None) -> None:
+    if not dest:
+        return
+    txt = json.dumps(data, indent=2)
+    if dest == "-":
+        sys.stdout.write(txt + "\n")
+    else:
+        p = Path(dest)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(txt, encoding="utf-8")
+
+
+def cmd_test(a) -> int:
+    res = sdk.test(
+        a.bot,
+        deck=a.deck,
+        snapshot=a.snapshot,
+        install=a.install,
+        tables=a.tables,
+        offline=a.offline,
+        jvm_args=a.jvm_arg or [],
+        name=a.bot,
+    )
+    if a.json == "-":
+        _emit_json(res.to_dict(), "-")
+    else:
+        if not a.quiet:
+            print(res.format_text())
+        if a.json:
+            _emit_json(res.to_dict(), a.json)
+    ok = res.passed_strict() if a.strict else res.passed
+    return 0 if ok else 1
+
+
+def cmd_eval(a) -> int:
+    opps = a.opponent if a.opponent else a.opponents
+    log_stream = sys.stderr if (not a.quiet and a.json != "-") else None
+    ev = sdk.Evaluator(
+        deck=a.deck,
+        opponents=opps,
+        budget=a.budget,
+        games=a.games,
+        seed=a.seed,
+        snapshot=a.snapshot,
+        install=a.install,
+        tables=a.tables,
+        envs=a.envs,
+        save_failures=a.save_failures,
+        weights_dir=a.weights_dir,
+        offline=a.offline,
+        allow_mismatch=a.allow_mismatch,
+        jvm_args=a.jvm_arg or [],
+    )
+    res = ev.evaluate(a.bot, name=a.bot, out_dir=a.out, plots=a.plots, resume=a.resume, log=log_stream)
+    if a.json == "-":
+        _emit_json(res.summary(), "-")
+    else:
+        if not a.quiet:
+            print(res.format_text())
+            if a.out:
+                extras = []
+                if a.plots:
+                    extras.append(f"{a.out}/report.pdf")
+                if res.failure_replays:
+                    extras.append(f"{len(res.failure_replays)} JSONL replays in {a.out}/replays/")
+                tail = (", " + ", ".join(extras)) if extras else ""
+                print(f"\nSaved {a.out}/summary.json{tail}")
+        if a.json:
+            _emit_json(res.summary(), a.json)
+    return 0
+
+
+def cmd_compare(a) -> int:
+    res = sdk.compare(
+        a.candidate,
+        a.baseline,
+        min_delta_elo=a.min_delta_elo,
+        alpha=a.alpha,
+    )
+    if a.json == "-":
+        _emit_json(res.to_dict(), "-")
+    else:
+        if not a.quiet:
+            print(res.format_text())
+        if a.json:
+            _emit_json(res.to_dict(), a.json)
+    return 0 if (res.improved and res.checks_passed) else 1
+
+
+def cmd_decks(a) -> int:
+    decks = sdk.list_decks(snapshot=a.snapshot, tables=a.tables, offline=a.offline)
+    if a.json == "-":
+        _emit_json(decks, "-")
+        return 0
+    if a.json:
+        _emit_json(decks, a.json)
+    if not a.quiet:
+        print(f"{'Slug':<20s} {'Weight':>7s}  {'Tower':<16s}  Cards (Evo/Hero tagged)")
+        print("-" * 96)
+        for d in decks:
+            w = 100.0 * float(d.get("weight", 0.0))
+            cards = d.get("cards", [])
+            slots = d.get("slots", d.get("forms", ["normal"] * len(cards)))
+            tagged = [
+                f"{c} ({s.upper()})" if s in ("evo", "hero") else str(c)
+                for c, s in zip(cards, slots)
+            ]
+            print(f"{str(d.get('slug', '')):<20s} {w:6.2f}%  {str(d.get('tower', '')):<16s}  {', '.join(tagged)}")
+    return 0
+
+
+def cmd_snapshots(a) -> int:
+    info = sdk.list_snapshots(offline=a.offline)
+    if a.json == "-":
+        _emit_json(info, "-")
+        return 0
+    if a.json:
+        _emit_json(info, a.json)
+    if not a.quiet:
+        print(f"TowerBench Snapshots (source: {info.get('source')}, active: {info.get('active_game_data')})")
+        for ver, ed in sorted((info.get("editions") or {}).items(), reverse=True):
+            status = ed.get("status", "unknown")
+            sid = ed.get("latest_snapshot_id", "")
+            cutoff = f" cutoff={ed['cutoff_at']}" if ed.get("cutoff_at") else ""
+            print(f"  {ver:<16s} [{status:<6s}] latest={sid}{cutoff}")
+    return 0
+
+
+def add_sdk_subcommands(sub) -> None:
+    """Attach the 5 author SDK subcommands to an argparse subparsers object."""
+    p_test = sub.add_parser("test", help="run 8-point diagnostic & fair-play checks on a bot")
+    p_test.add_argument("--bot", required=True, help="bot factory in module:function syntax")
+    p_test.add_argument("--deck", default=None, help="optional specialist deck (crforge JSON, Supercell URL, or API JSON)")
+    p_test.add_argument("--strict", action="store_true", help="treat warnings as exit code 1")
+    p_test.add_argument("--snapshot", default="auto")
+    p_test.add_argument("--offline", action="store_true")
+    p_test.add_argument("--install", default=None)
+    p_test.add_argument("--tables", default=None)
+    p_test.add_argument("--jvm-arg", action="append")
+    p_test.add_argument("--json", default=None, help="write JSON report to PATH or '-' for stdout")
+    p_test.add_argument("--quiet", action="store_true")
+    p_test.set_defaults(fn=cmd_test)
+
+    p_eval = sub.add_parser("eval", help="evaluate a bot as Specialist or Generalist for an Unofficial ELO Estimate")
+    p_eval.add_argument("--bot", required=True, help="bot factory in module:function syntax")
+    p_eval.add_argument("--deck", default=None, help="specialist deck (crforge JSON, Supercell URL, or API JSON)")
+    p_eval.add_argument("--budget", choices=list(sdk.BUDGET_GAMES), default="standard",
+                        help="preset game count: fast (60), standard (180), thorough (600)")
+    p_eval.add_argument("--games", type=int, default=None, help="exact game count override (takes precedence over --budget)")
+    p_eval.add_argument("--opponents", default="default", help="default | onnx | all | comma-separated reference IDs")
+    p_eval.add_argument("--opponent", default=None, help="custom local opponent factory (module:function) for head-to-head")
+    p_eval.add_argument("--seed", type=int, default=42)
+    p_eval.add_argument("--snapshot", default="auto", help="auto | <game_data> | <snapshot_id> | path/to/snapshot.json")
+    p_eval.add_argument("--offline", action="store_true")
+    p_eval.add_argument("--weights-dir", default=None, help="local directory containing pre-downloaded reference weights")
+    p_eval.add_argument("--allow-mismatch", action="store_true", help="allow running uncalibrated if crforge version differs")
+    p_eval.add_argument("--install", default=None)
+    p_eval.add_argument("--tables", default=None)
+    p_eval.add_argument("--envs", type=int, default=8)
+    p_eval.add_argument("--out", default=None, help="output directory for summary.json, plots, and failure replays")
+    p_eval.add_argument("--resume", action="store_true", help="resume an interrupted run in --out by skipping completed games")
+    p_eval.add_argument("--plots", action="store_true", help="write PNG charts and combined report.pdf into --out")
+    p_eval.add_argument("--save-failures", type=int, default=5, help="number of worst-loss/fault JSONL replays to save")
+    p_eval.add_argument("--jvm-arg", action="append")
+    p_eval.add_argument("--json", default=None, help="write JSON summary to PATH or '-' for stdout")
+    p_eval.add_argument("--quiet", action="store_true")
+    p_eval.set_defaults(fn=cmd_eval)
+
+    p_cmp = sub.add_parser("compare", help="paired comparison between candidate and baseline summary JSONs")
+    p_cmp.add_argument("--candidate", required=True, help="candidate summary.json path")
+    p_cmp.add_argument("--baseline", required=True, help="baseline summary.json path")
+    p_cmp.add_argument("--min-delta-elo", type=float, default=0.0)
+    p_cmp.add_argument("--alpha", type=float, default=0.05)
+    p_cmp.add_argument("--json", default=None)
+    p_cmp.add_argument("--quiet", action="store_true")
+    p_cmp.set_defaults(fn=cmd_compare)
+
+    p_decks = sub.add_parser("decks", help="list the exact cards, Evo/Hero slots, towers, and weights of the meta pool")
+    p_decks.add_argument("--snapshot", default="auto")
+    p_decks.add_argument("--tables", default=None)
+    p_decks.add_argument("--offline", action="store_true")
+    p_decks.add_argument("--json", default=None)
+    p_decks.add_argument("--quiet", action="store_true")
+    p_decks.set_defaults(fn=cmd_decks)
+
+    p_snaps = sub.add_parser("snapshots", help="list available active and frozen TowerBench editions")
+    p_snaps.add_argument("--offline", action="store_true")
+    p_snaps.add_argument("--json", default=None)
+    p_snaps.add_argument("--quiet", action="store_true")
+    p_snaps.set_defaults(fn=cmd_snapshots)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="towerbench", description="TowerBench local evaluation SDK & CLI")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    add_sdk_subcommands(sub)
+    a = ap.parse_args(argv)
+    rc = a.fn(a)
+    return int(rc) if isinstance(rc, int) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

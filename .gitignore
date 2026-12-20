@@ -13,3 +13,15 @@ results/**/games/
 results/**/games.jsonl
 results/**/games-*.jsonl
 results/
+
+# lab: never commit game data, salts or no-remote material
+local/
+data/
+*.jsonl
+*.jsonl.zst
+salt*.txt
+salt.hex
+salts/
+
+!towerbench/data/
+!towerbench/data/**

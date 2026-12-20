@@ -30,6 +30,7 @@ import numpy as np
 
 from .bots import Bot
 
+PKG_VOCAB_DIR = Path(__file__).resolve().parent / "data" / "vocabularies"
 VOCAB_DIR = Path(__file__).resolve().parent.parent / "pool" / "vocabularies"
 
 # crforge_env.schema._ID_HEADER_FIELDS / _ID_ENTITY_FIELDS (schema 4): the fields holding a
@@ -46,7 +47,9 @@ def names_sha256(names: list[str]) -> str:
 def load_vocabulary(data_version: str) -> dict:
     """A data version's vocabulary file: ``data_version``, ``content_sha``, ``names_sha256``,
     ``names``; the names are checked against their hash."""
-    path = VOCAB_DIR / f"{data_version}.json"
+    path = PKG_VOCAB_DIR / f"{data_version}.json"
+    if not path.exists():
+        path = VOCAB_DIR / f"{data_version}.json"
     if not path.exists():
         raise FileNotFoundError(f"no vocabulary for data version {data_version} at {path}")
     voc = json.loads(path.read_text(encoding="utf-8"))
@@ -65,12 +68,53 @@ def id_positions(schema) -> np.ndarray:
     return np.array(sorted(set(pos)), np.int64)
 
 
-def translation(source: list[str], target: list[str]) -> tuple[np.ndarray, list[str]]:
+# Proxies for cards and units a bot of an older version never saw (Axiom's rule, research runs, lab only):
+# the Barbarian King is read as a Skeleton King (with the Barbarian King's true HP, which the observation
+# carries), the evolved Archer Queen as an Archer Queen and her two Rangers as Archers. Applied even where
+# the older numbering lists the name (crforge lists rows the game had not released, which no bot trained on).
+PROXIES = {
+    "17.456": {"BarbarianKing": "SkeletonKing", "ArcherQueen_EV1": "ArcherQueen",
+               "ArcherQueen_EV1_Ranger": "Archer", "ArcherQueen_EV1_Arrow": "ArcherQueenArrow",
+               "ArcherQueen_EV1_Ranger_Arrow": "ArcherArrow",
+               # Spirit Empress (Season 90): mounted 6-elixir flying ranged form -> Electro Dragon,
+               # dismounted 3-elixir fast short-range ground form -> Bandit (internal name Assassin)
+               "MergeMaiden_Mounted": "ElectroDragon", "MergeMaidenProjectile_Mounted": "ElectroDragonProjectile",
+               "MergeMaiden_Normal": "Assassin"},
+}
+
+
+# Cards whose slot form (evolution / hero) a bot of an older version is not told about: the evolved Archer
+# Queen is played to it as a plain Archer Queen.
+UNFORMED = {"17.456": {"ArcherQueen"}}
+
+
+def unformed_for(source_version: str | None, target_version: str | None) -> set[str]:
+    if not source_version or not target_version or source_version == target_version:
+        return set()
+    return {n for p, names in UNFORMED.items()
+            if source_version.startswith(p) and not target_version.startswith(p) for n in names}
+
+
+def proxies_for(source_version: str | None, target_version: str | None) -> dict[str, str]:
+    """The proxies a bot of ``target_version`` gets in battles of ``source_version``."""
+    if not source_version or not target_version or source_version == target_version:
+        return {}
+    out = {}
+    for prefix, table in PROXIES.items():
+        if source_version.startswith(prefix) and not target_version.startswith(prefix):
+            out.update(table)
+    return out
+
+
+def translation(source: list[str], target: list[str], proxies: dict[str, str] | None = None
+                ) -> tuple[np.ndarray, list[str]]:
     """The id of each source name in the target numbering (``len(target)`` for a name the target
-    lacks), and the names it lacks."""
+    lacks), and the names it lacks. A name in ``proxies`` is read as its proxy."""
     tid = {n: i for i, n in enumerate(target)}
-    missing = [n for n in source if n not in tid]
-    return np.array([tid.get(n, len(target)) for n in source], np.int64), missing
+    proxies = proxies or {}
+    src = [proxies.get(n, n) for n in source]
+    missing = [n for n in src if n not in tid]
+    return np.array([tid.get(n, len(target)) for n in src], np.int64), missing
 
 
 class _VectorView:
@@ -81,9 +125,20 @@ class _VectorView:
         self._vector = vector
         self.observations = None
         self.vocabulary = list(voc["names"])
+        self._ids = {name: i for i, name in enumerate(self.vocabulary)}
         self.vocabulary_size = len(self.vocabulary)
         self.data_version = voc["data_version"]
         self.content_sha = voc.get("content_sha")
+        # some adapters read the names from the metadata (FirstLight): give them the bot's numbering there too
+        meta = dict(getattr(vector, "metadata", None) or {})
+        if isinstance(meta.get("vocabulary"), dict):
+            meta["vocabulary"] = dict(meta["vocabulary"], names=list(voc["names"]))
+        self.metadata = meta
+
+    def card_id(self, name: str) -> int:
+        if name not in self._ids:
+            raise KeyError(f"the tables have no row named {name}")
+        return self._ids[name]
 
     def __getattr__(self, name):
         return getattr(self._vector, name)
@@ -102,30 +157,48 @@ class VocabRemap(Bot):
 
     def bind(self, vector, registry=None):
         self.real = vector
-        self.lut, self.missing = translation(list(vector.vocabulary), self.voc["names"])
+        self.proxies = proxies_for(getattr(vector, "data_version", None), self.voc["data_version"])
+        self.lut, self.missing = translation(list(vector.vocabulary), self.voc["names"], self.proxies)
         self.pos = id_positions(vector.schema)
         self.view = _VectorView(vector, self.voc)
-        self.view.observations = self._translate()
+        self._buf = np.zeros(vector.observations.shape, dtype=vector.observations.dtype)
+        self._buf_ro = self._buf.view()
+        self._buf_ro.flags.writeable = False
+        self._translate_all()
+        self.view.observations = self._buf_ro
         self.inner.bind(self.view, registry)
 
-    def _translate(self) -> np.ndarray:
-        obs = np.array(self.real.observations, copy=True)
-        ids = obs[..., self.pos]
+    def _remap_rows(self, rows: np.ndarray) -> np.ndarray:
+        ids = rows[..., self.pos]
         ok = (ids >= 0) & (ids < len(self.lut))
         ids[ok] = self.lut[ids[ok]]
-        obs[..., self.pos] = ids
-        return obs
+        rows[..., self.pos] = ids
+        return rows
+
+    def _translate_all(self) -> None:
+        np.copyto(self._buf, self.real.observations)
+        self._remap_rows(self._buf)
+
+    def _translate_rows(self, envs, seats) -> None:
+        rows = np.array(self.real.observations[envs, seats], copy=True)
+        self._buf[envs, seats] = self._remap_rows(rows)
 
     def begin(self, env, seat, game):
+        if self.proxies:
+            from dataclasses import replace
+            uf = unformed_for(self.real.data_version, self.voc["data_version"])
+            slots = tuple(0 if n in uf else f for n, f in zip(game.deck, game.slots))
+            game = replace(game, deck=tuple(self.proxies.get(n, n) for n in game.deck), slots=slots)
         self.inner.begin(env, seat, game)
 
     def act(self, envs, seats):
-        self.view.observations = self._translate()
+        self._translate_rows(envs, seats)
         out = self.inner.act(envs, seats)
         self.row_errors = getattr(self.inner, "row_errors", [])
         return out
 
     def end(self, env, seat):
+        self._buf[env, seat] = 0
         self.inner.end(env, seat)
 
     def game_stats(self, env, seat):
@@ -135,5 +208,5 @@ class VocabRemap(Bot):
         d = dict(self.inner.describe() or {})
         d["vocabulary_remap"] = {"from": self.real.data_version, "to": self.voc["data_version"],
                                  "names_sha256": self.voc["names_sha256"],
-                                 "names_missing_in_target": len(self.missing)}
+                                 "names_missing_in_target": len(self.missing), "proxies": self.proxies}
         return d

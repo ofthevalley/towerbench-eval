@@ -1,14 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "towerbench"
-version = "0.1.0"
-description = "Evaluation code of the TowerBench open model leaderboard (Clash Royale bots on crforge)"
-license = {text = "MIT"}
+version = "0.2.0"
+description = "Evaluation SDK and CLI for Clash Royale bots targeting crforge"
+readme = "README.md"
+license = "MIT"
 requires-python = ">=3.11"
-dependencies = ["numpy"]
+dependencies = [
+    "numpy>=1.26",
+    "onnxruntime>=1.17",
+    "matplotlib>=3.8",
+]
 
-[project.optional-dependencies]
-engine = ["crforge-env", "jpype1"]
-clashai = ["torch"]
+[project.scripts]
+towerbench = "towerbench.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["towerbench*"]
+
+[tool.setuptools.package-data]
+towerbench = ["data/*.json", "data/vocabularies/*.json"]

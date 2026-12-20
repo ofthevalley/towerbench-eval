@@ -1,0 +1,348 @@
+"""Unit tests for the TowerBench single-author evaluation SDK (deck, references, local_fit, plotting, CLI)."""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import towerbench as tb
+from towerbench import deck as DK
+from towerbench import local_fit as LF
+from towerbench import plotting as PL
+from towerbench import references as REF
+from towerbench import sdk_cli
+
+TABLES_V17 = Path.home() / ".crforge" / "tables" / "17.456.261213"
+FALLBACK_SNAP = Path(__file__).resolve().parents[1] / "towerbench" / "data" / "fallback_references.json"
+
+
+# ---------------------------------------------------------------------------
+# 1. Deck parsing & validation
+# ---------------------------------------------------------------------------
+def test_deck_native_crforge_json_and_aliases():
+    raw = {
+        "name": "Hog 2.6",
+        "cards": ["Cannon", "Musketeer", "Ice Golem", "Fireball", "Hog Rider", "Ice Spirit", "Skeletons", "The Log"],
+        "slots": ["evo", "evo", "hero", "normal", "normal", "normal", "normal", "normal"],
+        "tower": "Tower Princess",
+    }
+    d = DK.Deck.from_dict(raw, tables=TABLES_V17 if TABLES_V17.exists() else None)
+    assert d.cards == ("Cannon", "Musketeer", "IceGolemite", "Fireball", "HogRider", "IceSpirits", "Skeletons", "Log")
+    assert d.slots == ("evo", "evo", "hero", "normal", "normal", "normal", "normal", "normal")
+    assert d.tower == "King_PrincessTowers"
+    pe = d.to_pool_entry("hog26")
+    assert pe["crforge"]["cards"] == list(d.cards)
+    assert pe["crforge"]["forms"] == list(d.slots)
+    assert pe["crforge"]["tower"] == "King_PrincessTowers"
+
+
+@pytest.mark.skipif(not TABLES_V17.exists(), reason="local crforge v17 tables not present")
+def test_deck_supercell_share_url_and_api_json():
+    cat = DK.TableCatalog(TABLES_V17)
+    rows = ["Cannon", "Musketeer", "IceGolemite", "Fireball", "HogRider", "IceSpirits", "Skeletons", "Log"]
+    scids = [cat.card_to_scid[r] for r in rows]
+    url = (
+        "https://link.clashroyale.com/en/?clashroyale://copyDeck?"
+        f"deck={';'.join(map(str, scids))}&slots=1;1;2;0;0;0;0;0&tt=159000000"
+    )
+    d_url = DK.Deck.parse(url, tables=cat)
+    assert d_url.cards == tuple(rows)
+    assert d_url.slots == ("evo", "evo", "hero", "normal", "normal", "normal", "normal", "normal")
+    assert d_url.tower == "King_PrincessTowers"
+
+    api_json = {
+        "name": "API Hog 2.6",
+        "cards": [
+            {"id": scids[0], "name": "Cannon", "evolutionLevel": 1},
+            {"id": scids[1], "name": "Musketeer", "evolutionLevel": 1},
+            {"id": scids[2], "name": "Ice Golem", "evolutionLevel": 2},
+            {"id": scids[3], "name": "Fireball"},
+            {"id": scids[4], "name": "Hog Rider"},
+            {"id": scids[5], "name": "Ice Spirit"},
+            {"id": scids[6], "name": "Skeletons"},
+            {"id": scids[7], "name": "The Log"},
+        ],
+        "supportCards": [{"id": 159000000, "name": "Tower Princess"}],
+    }
+    d_api = DK.Deck.parse(api_json, tables=cat)
+    assert d_api.canonical_key() == d_url.canonical_key()
+
+
+def test_deck_validation_errors():
+    with pytest.raises(ValueError, match="8 cards"):
+        DK.Deck(cards=("Cannon", "Log"))
+    with pytest.raises(ValueError, match="duplicate"):
+        DK.Deck(cards=("Cannon",) * 8)
+
+
+# ---------------------------------------------------------------------------
+# 2. Bot interface: SingleGameBot, PerSeatBot alias, from_fn, fair-play Game
+# ---------------------------------------------------------------------------
+def test_single_game_bot_and_from_fn():
+    assert tb.PerSeatBot is tb.SingleGameBot
+    bot2 = tb.from_fn(lambda obs, mask: int(np.flatnonzero(mask)[0]))
+    bot3 = tb.from_fn(lambda obs, mask, game: int(game.seat) + int(mask[1]))
+
+    class FakeVec:
+        observations = np.zeros((2, 2, 4), np.int32)
+        masks = np.array([[[0, 1, 0], [0, 0, 1]], [[1, 0, 0], [0, 1, 0]]], np.uint8)
+
+    g = tb.Game("g0", 0, ("Cannon",) * 8, (0,) * 8, "King_PrincessTowers", "King_ChefTowers", np.random.default_rng(1))
+    assert g.deck == ("Cannon",) * 8
+    assert g.decks == (["Cannon"] * 8, [])
+    assert g.towers == ("King_PrincessTowers", "King_ChefTowers")
+
+    bot2.bind(FakeVec())
+    bot2.begin(0, 0, g)
+    out = bot2.act(np.array([0]), np.array([0]))
+    assert out.tolist() == [1]
+    bot2.end(0, 0)
+
+    bot3.bind(FakeVec())
+    bot3.begin(0, 0, g)
+    assert bot3.act(np.array([0]), np.array([0])).tolist() == [1]
+
+
+# ---------------------------------------------------------------------------
+# 3. Version-indexed snapshots, frozen cutoffs, 3-tier fallback & SHA-256
+# ---------------------------------------------------------------------------
+def test_snapshot_version_matching_and_frozen_cutoff(tmp_path):
+    cache_dir = tmp_path / "cache"
+    sroot = cache_dir / "snapshots"
+    (sroot / "16.635.8").mkdir(parents=True)
+    (sroot / "17.456.261213").mkdir(parents=True)
+
+    fb = json.loads(FALLBACK_SNAP.read_text(encoding="utf-8"))
+    snap17 = json.loads(json.dumps(fb))
+    snap16 = json.loads(json.dumps(fb))
+    snap16["snapshot_id"] = "16.635.8-20261205"
+    snap16["game_data"] = "16.635.8"
+    snap16["status"] = "frozen"
+    snap16["cutoff_at"] = "2026-12-06T00:00:00Z"
+
+    index = {
+        "schema_version": 1,
+        "updated_at": "2026-12-19T19:00:00Z",
+        "active_game_data": "17.456.261213",
+        "editions": {
+            "17.456.261213": {
+                "status": "active",
+                "latest_snapshot_id": "17.456.261213-20261219",
+                "latest_url": "17.456.261213/latest.json",
+                "meta_pool_url": "17.456.261213/meta_pool.json",
+                "cutoff_at": None,
+                "snapshots": ["17.456.261213-20261219"],
+            },
+            "16.635.8": {
+                "status": "frozen",
+                "latest_snapshot_id": "16.635.8-20261205",
+                "latest_url": "16.635.8/latest.json",
+                "meta_pool_url": "16.635.8/meta_pool.json",
+                "cutoff_at": "2026-12-06T00:00:00Z",
+                "snapshots": ["16.635.8-20261205"],
+            },
+        },
+    }
+    (sroot / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    (sroot / "17.456.261213" / "latest.json").write_text(json.dumps(snap17), encoding="utf-8")
+    (sroot / "16.635.8" / "latest.json").write_text(json.dumps(snap16), encoding="utf-8")
+    # Meta pool update on active 17.456.261213 shifts deck 0 weight cleanly
+    meta = {
+        "updated_at": "2026-12-19T04:00:00Z",
+        "weights": {d["slug"]: (0.5 if i == 0 else 0.5 / (len(snap17["decks"]) - 1)) for i, d in enumerate(snap17["decks"])},
+    }
+    (sroot / "17.456.261213" / "meta_pool.json").write_text(json.dumps(meta), encoding="utf-8")
+
+    # 1. Auto-match active 17.456.261213 merges meta_pool weights
+    r17 = REF.resolve_snapshot("auto", local_game_data="17.456.261213", offline=True, cache_dir=cache_dir)
+    assert r17.snapshot_id == "17.456.261213-20261219"
+    assert r17.frozen_notice is None
+    assert abs(r17.decks[0]["weight"] - 0.5) < 1e-6
+
+    # 2. Auto-match older 16.635.8 gets frozen cutoff + non-fatal notice
+    r16 = REF.resolve_snapshot("auto", local_game_data="16.635.8", offline=True, cache_dir=cache_dir)
+    assert r16.snapshot_id == "16.635.8-20261205"
+    assert r16.frozen_notice is not None and "frozen cutoff edition 16.635.8" in r16.frozen_notice
+
+    # 3. Unknown local version raises SnapshotVersionMismatchError unless allow_mismatch=True
+    with pytest.raises(REF.SnapshotVersionMismatchError):
+        REF.resolve_snapshot("auto", local_game_data="18.999.0", offline=True, cache_dir=cache_dir)
+    r_mis = REF.resolve_snapshot("auto", local_game_data="18.999.0", offline=True, allow_mismatch=True, cache_dir=cache_dir)
+    assert r_mis.version_mismatch_warning is not None
+
+    # 4. Bundled fallback works on completely empty offline cache
+    r_fb = REF.resolve_snapshot("auto", local_game_data="17.456.261213", offline=True, cache_dir=tmp_path / "empty")
+    assert r_fb.source == "bundled"
+    assert len(r_fb.decks) == 20
+
+
+def test_ensure_artifact_weights_dir_and_sha_check(tmp_path):
+    wdir = tmp_path / "weights"
+    (wdir / "golemsmash-v1").mkdir(parents=True)
+    f = wdir / "golemsmash-v1" / "model.onnx"
+    f.write_bytes(b"fake-onnx-bytes")
+    good_sha = hashlib.sha256(b"fake-onnx-bytes").hexdigest()
+
+    got = REF.ensure_artifact(
+        "https://example.invalid/model.onnx", sha256=good_sha,
+        ref_id="golemsmash-v1", filename="model.onnx", weights_dir=wdir, offline=True,
+    )
+    assert got == f
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        REF.ensure_artifact(
+            "https://example.invalid/model.onnx", sha256="0" * 64,
+            ref_id="golemsmash-v1", filename="model.onnx", weights_dir=wdir, offline=True,
+        )
+
+
+# ---------------------------------------------------------------------------
+# 4. Fixed-reference 3-table calibration & paired comparisons
+# ---------------------------------------------------------------------------
+def test_fixed_reference_generalist_recovers_true_elo():
+    snap = json.loads(FALLBACK_SNAP.read_text(encoding="utf-8"))
+    post = snap["posterior"]
+    decks = post["deck_order"]
+    c_mat = np.asarray(post["shared_m"], float)
+    ref_theta = {k: np.asarray(v, float) for k, v in post["ref_theta"].items()}
+    ref_v = {k: np.asarray(v, float) for k, v in post["ref_v"].items()}
+
+    # Synthesize a candidate identical in strength to crrl-ppo-724m-v1 (expected fractional wins)
+    target_ref = "crrl-ppo-724m-v1"
+    target_elo = next(r["snapshot_elo"] for r in snap["reference_opponents"] if r["id"] == target_ref)
+    true_theta = ref_theta[target_ref]
+    true_v = ref_v[target_ref]
+
+    recs = []
+    idx = 0
+    for opp in ref_theta:
+        for di, d_slug in enumerate(decks):
+            hi = (di * 3 + 1) % len(decks)
+            h_slug = decks[hi]
+            p = float(LF._sig(true_theta[di] - ref_theta[opp][hi] + c_mat[di, hi] + true_v[hi] - ref_v[opp][di]))
+            # Fractional expected score in paired games tests exact MLE recovery with zero sampling noise
+            recs.append({"game": f"g{idx}_0", "matchup": f"m{idx}", "seed": idx,
+                         "seats": ["__cand__", opp], "decks": [d_slug, h_slug], "score_seat0": p, "fault": None, "truncated": False})
+            recs.append({"game": f"g{idx}_1", "matchup": f"m{idx}", "seed": idx,
+                         "seats": [opp, "__cand__"], "decks": [h_slug, d_slug], "score_seat0": 1.0 - p, "fault": None, "truncated": False})
+            idx += 1
+
+    fit = LF.fit_generalist_local(recs, "__cand__", snap)
+    assert fit["calibrated"] is True
+    assert abs(fit["elo"] - target_elo) < 12.0, f"expected ~{target_elo}, got {fit['elo']}"
+    assert fit["elo_ci95"][0] < fit["elo"] < fit["elo_ci95"][1]
+
+
+def test_fixed_reference_specialist_in_pool_and_custom():
+    snap = json.loads(FALLBACK_SNAP.read_text(encoding="utf-8"))
+    decks = snap["posterior"]["deck_order"]
+    refs = list(snap["posterior"]["ref_theta"].keys())
+
+    recs = []
+    for k in range(60):
+        opp = refs[k % len(refs)]
+        h_slug = decks[k % len(decks)]
+        y = 1.0 if opp == "royalefish-general-12m-v424k-r2" else (0.5 if opp == "crrl-ppo-724m-v1" else 0.0)
+        recs.append({"game": f"s{k}", "matchup": f"m{k}", "seed": k,
+                     "seats": ["__cand__", opp], "decks": ["__user_deck__", h_slug],
+                     "score_seat0": y, "fault": None, "truncated": False})
+
+    in_pool = LF.fit_specialist_local(recs, "__cand__", snap, matched_pool_slug="hog-rider")
+    assert in_pool["calibrated"] and not in_pool["custom_deck_unadjusted_matchups"]
+    assert 1150.0 < in_pool["elo"] < 1400.0
+
+    custom = LF.fit_specialist_local(recs, "__cand__", snap, matched_pool_slug=None)
+    assert custom["calibrated"] and custom["custom_deck_unadjusted_matchups"]
+    assert 1150.0 < custom["elo"] < 1400.0
+
+
+def test_paired_compare_and_head_to_head():
+    base = [{"opp_id": "golemsmash-v1", "cand_deck": "hog-rider", "opp_deck": "golem",
+             "seed": i, "seat": i % 2, "y": 0.0 if i % 3 else 1.0} for i in range(60)]
+    cand = [{**r, "y": 1.0 if i < 48 else r["y"]} for i, r in enumerate(base)]
+    cmp = LF.paired_compare_outcomes(cand, base, cand_elo=1350.0, base_elo=1240.0, min_delta_elo=20.0)
+    assert cmp["paired_games"] == 60
+    assert cmp["improved"] is True
+    assert cmp["p_value"] < 1e-4
+
+    h2h_recs = []
+    for p in range(40):
+        # Candidate wins 34/40 pairs
+        w = 1.0 if p < 34 else 0.0
+        h2h_recs.append({"game": f"h{p}_0", "matchup": f"m{p}", "seed": p,
+                         "seats": ["c", "b"], "decks": ["hog-rider", "golem"], "score_seat0": w, "fault": None, "truncated": False})
+        h2h_recs.append({"game": f"h{p}_1", "matchup": f"m{p}", "seed": p,
+                         "seats": ["b", "c"], "decks": ["golem", "hog-rider"], "score_seat0": 1.0 - w, "fault": None, "truncated": False})
+    h2h = LF.head_to_head_stats(h2h_recs, "c", "b", min_delta_elo=50.0)
+    assert h2h["pairs"] == 40 and h2h["improved"] is True and h2h["p_value"] < 1e-5
+
+
+# ---------------------------------------------------------------------------
+# 5. Plotting & CLI smoke
+# ---------------------------------------------------------------------------
+def test_plotting_writes_pngs_and_pdf(tmp_path):
+    summary = {
+        "bot": "demo_bot:make",
+        "snapshot_id": "17.456.261213-20261219",
+        "mode": "generalist",
+        "elo": 1275.0,
+        "elo_ci95": [1220.0, 1330.0],
+        "reference_elos": {
+            "royalefish-general-12m-v424k-r2": {"elo": 1082.3, "elo_se": 10.6},
+            "crrl-ppo-724m-v1": {"elo": 1281.9, "elo_se": 8.2},
+            "golemsmash-v1": {"elo": 1507.2, "elo_se": 9.8},
+        },
+        "per_opponent": {
+            "royalefish-general-12m-v424k-r2": {"games": 20, "wins": 15.0, "win_rate": 0.75, "ci95": [0.53, 0.89]},
+            "crrl-ppo-724m-v1": {"games": 20, "wins": 10.0, "win_rate": 0.50, "ci95": [0.30, 0.70]},
+            "golemsmash-v1": {"games": 20, "wins": 4.0, "win_rate": 0.20, "ci95": [0.08, 0.42]},
+        },
+        "deck_opponent_matrix": {
+            "hog-rider": {"golemsmash-v1": {"games": 4, "wins": 1.0}, "crrl-ppo-724m-v1": {"games": 4, "wins": 2.0}},
+            "royal-hogs": {"golemsmash-v1": {"games": 4, "wins": 1.0}, "crrl-ppo-724m-v1": {"games": 4, "wins": 2.5}},
+        },
+    }
+    paths = PL.save_eval_plots(summary, tmp_path)
+    names = {p.name for p in paths}
+    assert {"elo_ladder.png", "opponent_breakdown.png", "deck_heatmap.png", "report.pdf"} <= names
+    assert all(p.stat().st_size > 1000 for p in paths)
+
+
+def test_packed_ref_covariance_propagates_off_diagonals():
+    snap = json.loads(FALLBACK_SNAP.read_text(encoding="utf-8"))
+    post = snap["posterior"]
+    assert "ref_elo_cov_order" in post and "ref_elo_cov_packed" in post
+    order = post["ref_elo_cov_order"]
+    packed = post["ref_elo_cov_packed"]
+    assert len(packed) == len(order) * (len(order) + 1) // 2
+
+    used = {rid: 20 for rid in order}
+    se_map = {r["id"]: float(r["snapshot_elo_se"]) for r in snap["reference_opponents"]}
+    var_full = LF._ref_calibration_var(used, post, se_map)
+    var_diag = LF._ref_calibration_var(used, {}, se_map)
+    # Off-diagonal anchor correlations are positive (~0.5), so full covariance variance must exceed diagonal-only
+    assert var_full > var_diag * 1.3
+
+
+def test_sdk_cli_decks_snapshots_and_compare(tmp_path, capsys):
+    assert sdk_cli.main(["snapshots", "--offline", "--json", "-"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert "editions" in out
+
+    assert sdk_cli.main(["decks", "--offline", "--json", "-"]) == 0
+    decks = json.loads(capsys.readouterr().out)
+    assert len(decks) == 20
+
+    base_p = tmp_path / "base.json"
+    cand_p = tmp_path / "cand.json"
+    base_outcomes = [{"opp_id": "golemsmash-v1", "cand_deck": "hog-rider", "opp_deck": "golem",
+                      "seed": i, "seat": i % 2, "y": 0.0} for i in range(30)]
+    cand_outcomes = [{**r, "y": 1.0} for r in base_outcomes]
+    base_p.write_text(json.dumps({"bot": "b", "elo": 1100.0, "runtime": {"bot_errors": 0, "hangs": 0, "illegal_actions": 0}, "outcomes": base_outcomes}))
+    cand_p.write_text(json.dumps({"bot": "c", "elo": 1350.0, "runtime": {"bot_errors": 0, "hangs": 0, "illegal_actions": 0}, "outcomes": cand_outcomes}))
+    rc = sdk_cli.main(["compare", "--candidate", str(cand_p), "--baseline", str(base_p), "--json", "-"])
+    assert rc == 0
+    cmp_out = json.loads(capsys.readouterr().out)
+    assert cmp_out["improved"] is True

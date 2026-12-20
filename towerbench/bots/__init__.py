@@ -1,42 +1,26 @@
 """The bot interface.
 
-A bot is an object made once per worker process by a factory named in the roster
-(``"package.module:function"``, called with the roster entry's ``args``). The runner then:
+A bot is either a stateless callable wrapped via :func:`from_fn`, a :class:`SingleGameBot`
+(one isolated player object per active game), or a batched :class:`Bot` (all active parallel
+games passed together in one ``act`` call for GPU batch inference).
 
-1. calls ``bind(view, registry)`` once, with a :class:`towerbench.view.BotView` of the battles it plays
-   (its own seats' observations and masks, the static tables; never the battle itself) and, for a bot with
-   ``needs_fields``, a registry that refuses hidden fields its roster entry does not declare (``None`` otherwise);
-2. calls ``begin(env, seat, game)`` when a game starts on battle ``env`` with the bot on ``seat``;
-   ``game`` is a :class:`Game` (both decks, which the pairing deals openly, both tower troops, a per-seat
-   random generator; never the battle seed);
-3. each decision (every 5 ticks), calls ``act(envs, seats)`` once with every battle and seat the bot
-   plays in that process, and takes one action per row (``int`` array). The bot reads only what its
-   seat may see: ``vector.observations[env, seat]`` and ``vector.masks[env, seat]``, or, for a bot
-   with ``needs_fields``, the seat and public fields of the field export;
-4. calls ``end(env, seat)`` when the game is over.
+The runner drives a bot in four steps:
 
-An exception in ``act`` makes every row of that call wait for that decision (counted as a bot
-error in the game record). A bot never sees the other seat's observation, and the runner never
-looks ahead or gives a bot extra time: one call, one action, every decision.
-
-Real time: each call must return within the run's decision deadline (its manifest's
-``rules.decision_deadline_ms``): since 9 Dec 2026, CPU only, ``rules.CPU_DECISION_DEADLINE_MS`` (2,200 ms on the
-reference core, scaled by ``rules.CPU_SPEED``); before that, ``rules.DECISION_DEADLINE_MS`` (250 ms, with a GPU). Every
-row of a call is charged the whole call, and a late call is forfeited: all its rows wait and its
-answer is dropped. The bot is not told; it sees the wait in its next observation. A bot that batches
-games (one GPU forward for all rows) must fit the whole batch in the limit; one that works row by
-row sets ``max_batch = 1`` (``PerSeatBot`` does) so that each game's decision is timed on its own.
-A roster entry's ``max_batch`` overrides the bot's.
-A seat's first decision of each game is not timed (warm-up): load models lazily there if needed.
-
-``describe()`` returns what goes into the run manifest (name, version, checkpoint hash, decoding).
+1. ``bind(view, registry)`` once, with a :class:`towerbench.view.BotView` of the bot's own seats
+   (never the battle object or opponent observations);
+2. ``begin(env, seat, game)`` when a game starts on battle ``env`` with the bot on ``seat``;
+   ``game`` is a fair-play :class:`Game` exposing only this seat's own deck, own Evolution/Hero
+   slot flags, own tower troop, the opponent's visible tower troop, and a per-seat RNG;
+3. ``act(envs, seats)`` each decision (every 5 ticks), returning one ``int`` action per row;
+4. ``end(env, seat)`` when the game finishes.
 """
 
 from __future__ import annotations
 
 import importlib
+import inspect
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 
@@ -45,18 +29,33 @@ import numpy as np
 class Game:
     game: str
     seat: int
-    decks: tuple[list[str], list[str]]
-    """crforge card row names, by seat"""
-    slots: tuple[list[int], list[int]]
-    """slot flags (evolution / hero) by seat, as given to ``VectorBattle.reset``"""
-    towers: tuple[str, str]
-    """tower troop rows by seat"""
+    deck: tuple[str, ...]
+    """this seat's 8 crforge card row names"""
+    slots: tuple[int, ...]
+    """this seat's 8 slot flags (0=normal, 1=evo, 2=hero), as given to ``VectorBattle.reset``"""
+    tower: str
+    """this seat's tower troop row name"""
+    opponent_tower: str
+    """opponent's visible tower troop row name"""
     rng: np.random.Generator = field(repr=False, default=None)
-    """this seat's own generator, seeded from the game seed, the seat and the bot id (the seed itself is not
-    given: with it a bot could rebuild the battle and its draws)"""
+    """this seat's own generator, seeded from the game seed, seat, and bot id (the battle seed is
+    never exposed)"""
+
+    @property
+    def decks(self) -> tuple[list[str], list[str]]:
+        """Backward-compatible per-seat tuple with the opponent's deck always blanked."""
+        own = list(self.deck)
+        return (own, []) if self.seat == 0 else ([], own)
+
+    @property
+    def towers(self) -> tuple[str, str]:
+        """Visible tower troops indexed by seat (both tower troops are visible at tick 0)."""
+        return (self.tower, self.opponent_tower) if self.seat == 0 else (self.opponent_tower, self.tower)
 
 
 class Bot:
+    """Batched bot interface: one ``act(envs, seats)`` call receives all active games at once."""
+
     needs_fields: bool = False
     max_batch: int | None = None
     """at most this many rows per ``act`` call, each call timed apart; None: all rows in one call"""
@@ -81,9 +80,12 @@ class Bot:
         return {}
 
 
-class PerSeatBot(Bot):
-    """A bot made of one independent player per battle and seat (most adapters). Its rows are
-    given one per call, so each game's decision is timed on its own."""
+class SingleGameBot(Bot):
+    """Stateful single-game bot helper: one independent player object per active game.
+
+    Each row is stepped one at a time (``max_batch = 1``), timed individually, and isolated so an
+    exception in one game only makes that game wait without affecting sibling parallel games.
+    """
 
     max_batch = 1
 
@@ -124,6 +126,57 @@ class PerSeatBot(Bot):
                 if isinstance(v, (int, float, str)) or v is None}
 
 
-def make(factory: str, args: dict | None = None) -> Bot:
+# Backward-compatibility alias for existing internal adapters
+PerSeatBot = SingleGameBot
+
+
+class _FnBot(SingleGameBot):
+    def __init__(self, fn: Callable, *, name: str | None = None):
+        super().__init__()
+        self._fn = fn
+        self._name = name or getattr(fn, "__name__", type(fn).__name__)
+        try:
+            sig = inspect.signature(fn)
+            pos = [
+                p for p in sig.parameters.values()
+                if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            ]
+            has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
+            self._takes_game = has_varargs or len(pos) >= 3
+        except (TypeError, ValueError):
+            self._takes_game = False
+
+    def new_player(self, env: int, seat: int, game: Game):
+        return game
+
+    def player_act(self, player: Game, env: int, seat: int) -> int:
+        obs = self.vector.observations[env, seat]
+        mask = self.vector.masks[env, seat]
+        if self._takes_game:
+            return int(self._fn(obs, mask, player))
+        return int(self._fn(obs, mask))
+
+    def describe(self) -> dict[str, Any]:
+        return {"kind": "callable", "name": self._name}
+
+
+def from_fn(fn: Callable, *, name: str | None = None) -> SingleGameBot:
+    """Wrap a stateless ``(obs, mask) -> int`` or ``(obs, mask, game) -> int`` callable as a bot."""
+    if not callable(fn):
+        raise TypeError(f"from_fn expects a callable, got {type(fn).__name__}")
+    return _FnBot(fn, name=name)
+
+
+def make(factory: str | Bot | Callable, args: dict | None = None) -> Bot:
+    """Resolve a bot from a ``module:function`` factory string, an existing :class:`Bot`, or callable."""
+    if isinstance(factory, Bot):
+        return factory
+    if callable(factory):
+        return from_fn(factory)
     module, _, name = factory.partition(":")
-    return getattr(importlib.import_module(module), name)(**(args or {}))
+    obj = getattr(importlib.import_module(module), name)(**(args or {}))
+    if isinstance(obj, Bot):
+        return obj
+    if callable(obj):
+        return from_fn(obj, name=factory)
+    raise TypeError(f"factory {factory!r} returned {type(obj).__name__}, expected Bot or callable")

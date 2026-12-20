@@ -1,0 +1,21 @@
+TowerBench Eval — Third-Party Notices
+
+This package contains MIT-licensed evaluation code and thin adapter wrappers for
+permissively licensed reference opponents. No third-party model weights are bundled;
+weights and pinned upstream source archives are downloaded on demand directly from
+each author's repository with SHA-256 verification.
+
+1. GolemSmash (golemsmash-v1)
+   - Author: willyy5
+   - License: MIT
+   - Source: https://huggingface.co/willyy5/GolemSmash
+
+2. cr-rl-public PPO 724M (crrl-ppo-724m-v1)
+   - Author: Superbaaaaber
+   - License: MIT
+   - Source: https://github.com/Superbaaaaber/Attention-is-all-you-in-ClashRoyale-need
+
+3. RoyaleFish B-general-12m-424k (royalefish-general-12m-v424k-r2)
+   - Author: fabiospalla9-tech
+   - License: Apache-2.0
+   - Source: https://github.com/fabiospalla9-tech/RoyaleFish

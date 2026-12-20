@@ -1,0 +1,638 @@
+"""Fixed-reference 3-table Bradley-Terry calibration and paired A/B comparison math.
+
+Matches the exact three-table Bradley-Terry model of TowerBench (see technical report at
+https://ofthevalley.cc/blog/towerbench-eval/)::
+
+    logit P[(i, d) beats (j, e)] = theta(i, d) - theta(j, e) + c(d, e) + v(i, e) - v(j, d)
+    theta(i, d) = a(i) + b(i, d)
+
+During local evaluation (``towerbench eval``), reference opponent parameters ``(theta_r, v_r)``
+and the shared deck-matchup matrix ``c(d, e)`` are held fixed at their snapshot values while the
+candidate bot's parameters are estimated by penalized logistic MLE. Both finite-sample Laplace
+uncertainty and reference-calibration uncertainty are propagated into the 95% confidence interval.
+"""
+from __future__ import annotations
+
+from math import erf, sqrt
+from typing import Any
+
+import numpy as np
+
+ELO_SCALE = 400.0 / np.log(10.0)
+Z95 = 1.959963984540054
+
+
+def _sig(x):
+    return 1.0 / (1.0 + np.exp(-np.clip(x, -500.0, 500.0)))
+
+
+def _logit(p):
+    p_clip = np.clip(np.asarray(p, float), 1e-9, 1.0 - 1e-9)
+    return np.log(p_clip / (1.0 - p_clip))
+
+
+def _unpack_sym_matrix(order: list[str], packed: list[float]) -> tuple[dict[str, int], np.ndarray]:
+    """Unpack row-major upper-triangular packed symmetric matrix into ``(index_map, R x R ndarray)``."""
+    n = len(order)
+    mat = np.zeros((n, n), dtype=float)
+    k = 0
+    for i in range(n):
+        for j in range(i, n):
+            v = float(packed[k])
+            mat[i, j] = v
+            mat[j, i] = v
+            k += 1
+    return {rid: idx for idx, rid in enumerate(order)}, mat
+
+
+def _ref_calibration_var(used_refs: dict[str, int], post: dict[str, Any],
+                         ref_elo_se_map: dict[str, float]) -> float:
+    """Propagated reference Elo calibration variance using full packed covariance when available."""
+    total_cal = sum(used_refs.values())
+    if total_cal <= 0:
+        return 0.0
+    order = post.get("ref_elo_cov_order")
+    packed = post.get("ref_elo_cov_packed")
+    if order and packed and len(packed) == len(order) * (len(order) + 1) // 2:
+        idx_map, cov = _unpack_sym_matrix(list(order), list(packed))
+        if all(rid in idx_map for rid in used_refs):
+            w_vec = np.zeros(len(order), dtype=float)
+            for rid, cnt in used_refs.items():
+                w_vec[idx_map[rid]] = cnt / total_cal
+            return float(max(w_vec @ cov @ w_vec, 0.0))
+    return float(sum((cnt / total_cal) ** 2 * (ref_elo_se_map.get(rid, 18.0) ** 2)
+                     for rid, cnt in used_refs.items()))
+
+
+def _norm_sf(z: float) -> float:
+    return 0.5 * (1.0 - erf(abs(float(z)) / sqrt(2.0)))
+
+
+def wilson_ci(wins: float, n: int, z: float = Z95) -> tuple[float, float]:
+    """Wilson score 95% confidence interval for a win rate (handles draws cleanly)."""
+    if n <= 0:
+        return (0.0, 1.0)
+    p = float(np.clip(wins / n, 0.0, 1.0))
+    denom = 1.0 + z * z / n
+    center = (p + z * z / (2.0 * n)) / denom
+    half = (z / denom) * sqrt(max(p * (1.0 - p) / n + z * z / (4.0 * n * n), 0.0))
+    return (max(0.0, center - half), min(1.0, center + half))
+
+
+def _extract_cand_games(records: list[dict[str, Any]], candidate_id: str) -> list[dict[str, Any]]:
+    """Normalize clean completed games from the candidate's perspective."""
+    out: list[dict[str, Any]] = []
+    for rec in records:
+        if rec.get("fault") is not None or rec.get("truncated"):
+            continue
+        score0 = rec.get("score_seat0")
+        if score0 is None:
+            continue
+        seats = rec["seats"]
+        decks = rec["decks"]
+        if seats[0] == candidate_id:
+            seat = 0
+            opp_id = seats[1]
+            cand_deck = decks[0]
+            opp_deck = decks[1]
+            y = float(score0)
+        elif seats[1] == candidate_id:
+            seat = 1
+            opp_id = seats[0]
+            cand_deck = decks[1]
+            opp_deck = decks[0]
+            y = 1.0 - float(score0)
+        else:
+            continue
+        out.append({
+            "game": rec.get("game"),
+            "matchup": rec.get("matchup"),
+            "seed": rec.get("seed"),
+            "seat": seat,
+            "opp_id": opp_id,
+            "cand_deck": cand_deck,
+            "opp_deck": opp_deck,
+            "y": y,
+        })
+    return out
+
+
+def _null_space_1d(w: np.ndarray) -> np.ndarray:
+    """Orthonormal basis Z (D x D-1) orthogonal to weights vector w."""
+    w = np.asarray(w, float).reshape(1, -1)
+    _, _, vh = np.linalg.svd(w, full_matrices=True)
+    return vh[1:].T
+
+
+def _field_score_and_grad(
+    a_x: float,
+    b_x: np.ndarray,
+    v_x: np.ndarray,
+    field_theta: np.ndarray,
+    field_v: np.ndarray,
+    c_mat: np.ndarray,
+    w: np.ndarray,
+) -> tuple[float, np.ndarray, np.ndarray, np.ndarray]:
+    """Compute Generalist field win rate O_x, per-deck W_x[d], and gradient wrt (a_x, b_x, v_x)."""
+    # field_theta: (N_f, D), field_v: (N_f, D), c_mat: (D, D), w: (D,)
+    N_f, D = field_theta.shape
+    theta_x = a_x + b_x  # (D,)
+    # lg[d, j, h] = theta_x[d] - field_theta[j, h] + c[d, h] + v_x[h] - field_v[j, d]
+    lg = (
+        theta_x[:, None, None]
+        - field_theta[None, :, :]
+        + c_mat[:, None, :]
+        + v_x[None, None, :]
+        - field_v.T[:, :, None]
+    )
+    P = _sig(lg)  # (D, N_f, D)
+    dP = P * (1.0 - P)
+    # W_x[d] = (1 / N_f) sum_{j, h} w[h] P[d, j, h]
+    W_x = np.einsum("djh,h->d", P, w) / max(N_f, 1)
+    O_x = float(W_x @ w)
+
+    # Gradients of O_x wrt (a_x, b_x[d], v_x[h])
+    w_outer = w[:, None, None] * w[None, None, :] / max(N_f, 1)
+    weighted_dP = dP * w_outer
+    g_a = float(np.sum(weighted_dP))
+    g_b = np.sum(weighted_dP, axis=(1, 2))  # (D,)
+    g_v = np.sum(weighted_dP, axis=(0, 1))  # (D,)
+    grad_full = np.concatenate([[g_a], g_b, g_v])
+
+    # Per-deck gradients of W_x[d] wrt (a_x, b_x, v_x) -> (D, 1 + 2D)
+    grad_W = np.zeros((D, 1 + 2 * D), dtype=float)
+    dP_h = np.einsum("djh,h->dj", dP, w) / max(N_f, 1)  # (D, N_f)
+    dP_sum = np.sum(dP_h, axis=1)  # (D,)
+    grad_W[:, 0] = dP_sum
+    for d in range(D):
+        grad_W[d, 1 + d] = dP_sum[d]
+        grad_W[d, 1 + D:] = np.sum(dP[d], axis=0) * w / max(N_f, 1)
+
+    return O_x, W_x, grad_full, grad_W
+
+
+def fit_generalist_local(
+    records: list[dict[str, Any]],
+    candidate_id: str,
+    snapshot: dict[str, Any],
+    *,
+    sa: float = 3.0,
+    tau: float = 1.2,
+    sv: float = 0.3,
+    iters: int = 40,
+) -> dict[str, Any]:
+    """Fixed-reference Generalist calibration against a TowerBench snapshot."""
+    games = _extract_cand_games(records, candidate_id)
+    post = snapshot["posterior"]
+    deck_order: list[str] = list(post["deck_order"])
+    D = len(deck_order)
+    deck_idx = {slug: i for i, slug in enumerate(deck_order)}
+
+    # Meta weights from snapshot decks (may include merged active meta_pool weights)
+    w_map = {str(d["slug"]): float(d["weight"]) for d in snapshot.get("decks", [])}
+    w = np.array([w_map.get(slug, 1.0 / D) for slug in deck_order], dtype=float)
+    w = w / np.sum(w)
+
+    c_mat = np.asarray(post["shared_m"], dtype=float)
+    ref_theta_map: dict[str, np.ndarray] = {
+        k: np.asarray(v, dtype=float) for k, v in post["ref_theta"].items()
+    }
+    ref_v_map: dict[str, np.ndarray] = {
+        k: np.asarray(v, dtype=float) for k, v in post["ref_v"].items()
+    }
+    field_theta = np.asarray(post["field_theta"], dtype=float)
+    field_v = np.asarray(post["field_v"], dtype=float)
+    baseline_wr = float(post["baseline_win_rate"])
+    baseline_rating = float(post.get("baseline_rating", 1200.0))
+
+    ref_elo_se_map = {
+        str(r["id"]): float(r.get("snapshot_elo_se", 18.0))
+        for r in snapshot.get("reference_opponents", [])
+    }
+
+    # Build design rows for calibrated games (those against snapshot references on snapshot decks)
+    Z_v = _null_space_1d(w) if D > 1 else np.zeros((D, 0), dtype=float)
+    K_v = Z_v.shape[1]
+    K = 1 + D + K_v  # [a_x, b_x (D), z_v (D-1)]
+
+    # Map reduced coordinates u -> full [a_x, b_x, v_x]
+    Z_full = np.zeros((1 + 2 * D, K), dtype=float)
+    Z_full[0, 0] = 1.0
+    Z_full[1:1 + D, 1:1 + D] = np.eye(D)
+    if K_v > 0:
+        Z_full[1 + D:, 1 + D:] = Z_v
+
+    rows_X: list[np.ndarray] = []
+    offsets: list[float] = []
+    ys: list[float] = []
+    used_refs: dict[str, int] = {}
+
+    per_opp: dict[str, dict[str, float]] = {}
+    per_deck_emp: dict[str, dict[str, float]] = {slug: {"games": 0, "wins": 0.0} for slug in deck_order}
+    matrix_emp: dict[str, dict[str, dict[str, float]]] = {}
+
+    for g in games:
+        opp = str(g["opp_id"])
+        d_slug = str(g["cand_deck"])
+        h_slug = str(g["opp_deck"])
+        y = float(g["y"])
+
+        po = per_opp.setdefault(opp, {"games": 0, "wins": 0.0})
+        po["games"] += 1
+        po["wins"] += y
+        if d_slug in per_deck_emp:
+            per_deck_emp[d_slug]["games"] += 1
+            per_deck_emp[d_slug]["wins"] += y
+        cell = matrix_emp.setdefault(d_slug, {}).setdefault(opp, {"games": 0, "wins": 0.0})
+        cell["games"] += 1
+        cell["wins"] += y
+
+        if opp not in ref_theta_map or d_slug not in deck_idx or h_slug not in deck_idx:
+            continue
+        di = deck_idx[d_slug]
+        hi = deck_idx[h_slug]
+        x_full = np.zeros(1 + 2 * D, dtype=float)
+        x_full[0] = 1.0
+        x_full[1 + di] = 1.0
+        x_full[1 + D + hi] = 1.0
+        rows_X.append(x_full @ Z_full)
+        offsets.append(-float(ref_theta_map[opp][hi]) + float(c_mat[di, hi]) - float(ref_v_map[opp][di]))
+        ys.append(y)
+        used_refs[opp] = used_refs.get(opp, 0) + 1
+
+    # Penalized logistic MLE via damped Newton's method
+    prec = np.concatenate([
+        [1.0 / (sa * sa)],
+        np.full(D, 1.0 / (tau * tau)),
+        np.full(K_v, 1.0 / (sv * sv)),
+    ])
+    u = np.zeros(K, dtype=float)
+
+    if rows_X:
+        X = np.vstack(rows_X)
+        off = np.asarray(offsets, dtype=float)
+        y_arr = np.asarray(ys, dtype=float)
+
+        def _obj(vec: np.ndarray) -> float:
+            eta = X @ vec + off
+            # Numerically stable log-likelihood for y in {0, 0.5, 1}
+            ll = float(np.sum(y_arr * eta - np.logaddexp(0.0, eta)))
+            pen = 0.5 * float(np.sum(prec * (vec * vec)))
+            return ll - pen
+
+        obj_cur = _obj(u)
+        for _ in range(iters):
+            p = _sig(X @ u + off)
+            g_vec = X.T @ (y_arr - p) - prec * u
+            H = (X * (p * (1.0 - p))[:, None]).T @ X + np.diag(prec)
+            step = np.linalg.solve(H, g_vec)
+            alpha = 1.0
+            while alpha > 1e-4:
+                u_next = u + alpha * step
+                obj_next = _obj(u_next)
+                if obj_next >= obj_cur - 1e-10:
+                    u = u_next
+                    obj_cur = obj_next
+                    break
+                alpha *= 0.5
+            if np.max(np.abs(alpha * step)) < 1e-9:
+                break
+
+        p = _sig(X @ u + off)
+        H_total = (X * (p * (1.0 - p))[:, None]).T @ X + np.diag(prec)
+        Sigma_u = np.linalg.inv(H_total)
+        Sigma_u = 0.5 * (Sigma_u + Sigma_u.T)
+    else:
+        Sigma_u = np.diag(1.0 / prec)
+
+    full = Z_full @ u
+    a_x = float(full[0])
+    b_x = full[1:1 + D]
+    v_x = full[1 + D:]
+
+    O_x, W_x, grad_O_full, grad_W_full = _field_score_and_grad(
+        a_x, b_x, v_x, field_theta, field_v, c_mat, w,
+    )
+    grad_O_u = Z_full.T @ grad_O_full
+    var_O_sample = float(max(grad_O_u @ Sigma_u @ grad_O_u, 1e-12))
+
+    # Elo transformation & delta-method SE + propagated reference calibration uncertainty
+    elo_val = float(baseline_rating + ELO_SCALE * (_logit(O_x) - _logit(baseline_wr)))
+    d_elo_dO = ELO_SCALE / max(O_x * (1.0 - O_x), 1e-9)
+    var_elo_sample = (d_elo_dO ** 2) * var_O_sample
+
+    # Propagate correlated reference calibration covariance weighted by game share
+    total_cal = sum(used_refs.values())
+    ref_var_elo = _ref_calibration_var(used_refs, post, ref_elo_se_map)
+
+    elo_se = float(sqrt(var_elo_sample + ref_var_elo))
+    elo_lo = elo_val - Z95 * elo_se
+    elo_hi = elo_val + Z95 * elo_se
+
+    # Convert Elo CI back to meta win-rate CI cleanly
+    wr_lo = float(_sig(_logit(baseline_wr) + (elo_lo - baseline_rating) / ELO_SCALE))
+    wr_hi = float(_sig(_logit(baseline_wr) + (elo_hi - baseline_rating) / ELO_SCALE))
+
+    # Per-deck fitted win rates & CIs
+    per_deck_out: dict[str, dict[str, Any]] = {}
+    for di, slug in enumerate(deck_order):
+        g_w = Z_full.T @ grad_W_full[di]
+        var_wd = float(max(g_w @ Sigma_u @ g_w, 1e-12))
+        wd = float(W_x[di])
+        d_elo_wd = ELO_SCALE / max(wd * (1.0 - wd), 1e-9)
+        deck_elo = float(baseline_rating + ELO_SCALE * (_logit(wd) - _logit(baseline_wr)))
+        deck_se = float(sqrt((d_elo_wd ** 2) * var_wd + ref_var_elo))
+        emp = per_deck_emp[slug]
+        per_deck_out[slug] = {
+            "games": int(emp["games"]),
+            "wins": round(float(emp["wins"]), 2),
+            "empirical_wr": round(float(emp["wins"] / emp["games"]), 4) if emp["games"] else None,
+            "estimated_wr": round(wd, 4),
+            "elo": round(deck_elo, 1),
+            "elo_se": round(deck_se, 1),
+            "elo_ci95": [round(deck_elo - Z95 * deck_se, 1), round(deck_elo + Z95 * deck_se, 1)],
+        }
+
+    per_opp_out: dict[str, dict[str, Any]] = {}
+    for opp, st in per_opp.items():
+        n_g = int(st["games"])
+        w_g = float(st["wins"])
+        lo, hi = wilson_ci(w_g, n_g)
+        per_opp_out[opp] = {
+            "games": n_g,
+            "wins": round(w_g, 2),
+            "win_rate": round(w_g / n_g, 4) if n_g else None,
+            "ci95": [round(lo, 4), round(hi, 4)],
+        }
+
+    return {
+        "mode": "generalist",
+        "calibrated": total_cal > 0,
+        "calibrated_games": total_cal,
+        "total_clean_games": len(games),
+        "elo": round(elo_val, 1) if total_cal > 0 else None,
+        "elo_se": round(elo_se, 1) if total_cal > 0 else None,
+        "elo_ci95": [round(elo_lo, 1), round(elo_hi, 1)] if total_cal > 0 else None,
+        "meta_win_rate": round(O_x, 4) if total_cal > 0 else None,
+        "meta_win_rate_ci95": [round(wr_lo, 4), round(wr_hi, 4)] if total_cal > 0 else None,
+        "per_opponent": per_opp_out,
+        "per_deck": per_deck_out,
+        "deck_opponent_matrix": matrix_emp,
+    }
+
+
+def fit_specialist_local(
+    records: list[dict[str, Any]],
+    candidate_id: str,
+    snapshot: dict[str, Any],
+    *,
+    matched_pool_slug: str | None = None,
+    sa: float = 3.0,
+    iters: int = 40,
+) -> dict[str, Any]:
+    """Fixed-reference Specialist calibration for a candidate locked to a single deck."""
+    games = _extract_cand_games(records, candidate_id)
+    post = snapshot["posterior"]
+    deck_order: list[str] = list(post["deck_order"])
+    D = len(deck_order)
+    deck_idx = {slug: i for i, slug in enumerate(deck_order)}
+
+    w_map = {str(d["slug"]): float(d["weight"]) for d in snapshot.get("decks", [])}
+    w = np.array([w_map.get(slug, 1.0 / D) for slug in deck_order], dtype=float)
+    w = w / np.sum(w)
+
+    c_mat = np.asarray(post["shared_m"], dtype=float)
+    ref_theta_map = {k: np.asarray(v, dtype=float) for k, v in post["ref_theta"].items()}
+    ref_v_map = {k: np.asarray(v, dtype=float) for k, v in post["ref_v"].items()}
+    field_theta = np.asarray(post["field_theta"], dtype=float)
+    field_v = np.asarray(post["field_v"], dtype=float)
+    baseline_wr = float(post["baseline_win_rate"])
+    baseline_rating = float(post.get("baseline_rating", 1200.0))
+
+    ref_elo_se_map = {
+        str(r["id"]): float(r.get("snapshot_elo_se", 18.0))
+        for r in snapshot.get("reference_opponents", [])
+    }
+
+    in_pool = matched_pool_slug is not None and matched_pool_slug in deck_idx
+    di = deck_idx[matched_pool_slug] if in_pool else None
+
+    offsets: list[float] = []
+    ys: list[float] = []
+    used_refs: dict[str, int] = {}
+    per_opp: dict[str, dict[str, float]] = {}
+    per_opp_deck: dict[str, dict[str, float]] = {}
+    matrix_emp: dict[str, dict[str, dict[str, float]]] = {}
+
+    for g in games:
+        opp = str(g["opp_id"])
+        h_slug = str(g["opp_deck"])
+        y = float(g["y"])
+
+        po = per_opp.setdefault(opp, {"games": 0, "wins": 0.0})
+        po["games"] += 1
+        po["wins"] += y
+        pd = per_opp_deck.setdefault(h_slug, {"games": 0, "wins": 0.0})
+        pd["games"] += 1
+        pd["wins"] += y
+        cell = matrix_emp.setdefault(h_slug, {}).setdefault(opp, {"games": 0, "wins": 0.0})
+        cell["games"] += 1
+        cell["wins"] += y
+
+        if opp not in ref_theta_map or h_slug not in deck_idx:
+            continue
+        hi = deck_idx[h_slug]
+        if in_pool and di is not None:
+            off = -float(ref_theta_map[opp][hi]) + float(c_mat[di, hi]) - float(ref_v_map[opp][di])
+        else:
+            off = -float(ref_theta_map[opp][hi])
+        offsets.append(off)
+        ys.append(y)
+        used_refs[opp] = used_refs.get(opp, 0) + 1
+
+    # Scalar penalized logistic MLE for eta_x (specialist deck strength)
+    prec = 1.0 / (sa * sa)
+    eta = 0.0
+    if offsets:
+        off_arr = np.asarray(offsets, dtype=float)
+        y_arr = np.asarray(ys, dtype=float)
+        for _ in range(iters):
+            p = _sig(eta + off_arr)
+            g_val = float(np.sum(y_arr - p)) - prec * eta
+            h_val = float(np.sum(p * (1.0 - p))) + prec
+            step = g_val / h_val
+            eta += step
+            if abs(step) < 1e-9:
+                break
+        p = _sig(eta + off_arr)
+        var_eta = 1.0 / (float(np.sum(p * (1.0 - p))) + prec)
+    else:
+        var_eta = 1.0 / prec
+
+    # Map eta -> meta-weighted field win rate on d*
+    N_f = field_theta.shape[0]
+    if in_pool and di is not None:
+        lg = eta - field_theta + c_mat[di][None, :] - field_v[:, di][:, None]
+    else:
+        lg = eta - field_theta
+    P = _sig(lg)  # (N_f, D)
+    dP = P * (1.0 - P)
+    W_star = float(np.einsum("jh,h->", P, w) / max(N_f, 1))
+    dW_deta = float(np.einsum("jh,h->", dP, w) / max(N_f, 1))
+
+    elo_val = float(baseline_rating + ELO_SCALE * (_logit(W_star) - _logit(baseline_wr)))
+    d_elo_deta = (ELO_SCALE / max(W_star * (1.0 - W_star), 1e-9)) * dW_deta
+    var_elo_sample = (d_elo_deta ** 2) * var_eta
+
+    total_cal = sum(used_refs.values())
+    ref_var_elo = _ref_calibration_var(used_refs, post, ref_elo_se_map)
+
+    elo_se = float(sqrt(var_elo_sample + ref_var_elo))
+    elo_lo = elo_val - Z95 * elo_se
+    elo_hi = elo_val + Z95 * elo_se
+    wr_lo = float(_sig(_logit(baseline_wr) + (elo_lo - baseline_rating) / ELO_SCALE))
+    wr_hi = float(_sig(_logit(baseline_wr) + (elo_hi - baseline_rating) / ELO_SCALE))
+
+    per_opp_out = {}
+    for opp, st in per_opp.items():
+        n_g, w_g = int(st["games"]), float(st["wins"])
+        lo, hi = wilson_ci(w_g, n_g)
+        per_opp_out[opp] = {
+            "games": n_g, "wins": round(w_g, 2),
+            "win_rate": round(w_g / n_g, 4) if n_g else None,
+            "ci95": [round(lo, 4), round(hi, 4)],
+        }
+
+    per_vs_deck_out = {}
+    for slug, st in per_opp_deck.items():
+        n_g, w_g = int(st["games"]), float(st["wins"])
+        lo, hi = wilson_ci(w_g, n_g)
+        per_vs_deck_out[slug] = {
+            "games": n_g, "wins": round(w_g, 2),
+            "empirical_wr": round(w_g / n_g, 4) if n_g else None,
+            "ci95": [round(lo, 4), round(hi, 4)],
+        }
+
+    return {
+        "mode": "specialist",
+        "matched_pool_slug": matched_pool_slug if in_pool else None,
+        "custom_deck_unadjusted_matchups": not in_pool,
+        "calibrated": total_cal > 0,
+        "calibrated_games": total_cal,
+        "total_clean_games": len(games),
+        "elo": round(elo_val, 1) if total_cal > 0 else None,
+        "elo_se": round(elo_se, 1) if total_cal > 0 else None,
+        "elo_ci95": [round(elo_lo, 1), round(elo_hi, 1)] if total_cal > 0 else None,
+        "meta_win_rate": round(W_star, 4) if total_cal > 0 else None,
+        "meta_win_rate_ci95": [round(wr_lo, 4), round(wr_hi, 4)] if total_cal > 0 else None,
+        "per_opponent": per_opp_out,
+        "per_deck": per_vs_deck_out,
+        "deck_opponent_matrix": matrix_emp,
+    }
+
+
+def paired_compare_outcomes(
+    cand_outcomes: list[dict[str, Any]],
+    base_outcomes: list[dict[str, Any]],
+    *,
+    cand_elo: float | None = None,
+    base_elo: float | None = None,
+    min_delta_elo: float = 0.0,
+    alpha: float = 0.05,
+) -> dict[str, Any]:
+    """Matched-seed paired comparison between candidate and baseline reference evaluations."""
+    key_fn = lambda r: (str(r["opp_id"]), str(r["cand_deck"]), str(r["opp_deck"]), int(r["seed"]), int(r["seat"]))  # noqa: E731
+    bmap = {key_fn(r): float(r["y"]) for r in base_outcomes}
+    diffs = [float(r["y"]) - bmap[key_fn(r)] for r in cand_outcomes if key_fn(r) in bmap]
+    n_pairs = len(diffs)
+    if n_pairs == 0:
+        return {
+            "paired_games": 0,
+            "delta_win_rate": None,
+            "delta_elo": None,
+            "delta_ci95": None,
+            "p_value": 1.0,
+            "improved": False,
+        }
+    arr = np.asarray(diffs, dtype=float)
+    mean_d = float(np.mean(arr))
+    se_d = float(np.std(arr, ddof=1) / sqrt(n_pairs)) if n_pairs > 1 else 0.0
+    p_val = float(2.0 * _norm_sf(mean_d / se_d)) if se_d > 1e-12 else (0.0 if abs(mean_d) > 1e-12 else 1.0)
+
+    # Approximate paired Elo delta: prefer calibrated difference if available, else local logit slope at mean WR
+    if cand_elo is not None and base_elo is not None:
+        delta_elo = float(cand_elo - base_elo)
+    else:
+        delta_elo = float(4.0 * ELO_SCALE * mean_d)
+    # Paired SE on Elo scale (at p=0.5, d(Elo)/dp = 4 * ELO_SCALE ~= 695 Elo per 1.0 WR)
+    cand_mean = float(np.mean([float(r["y"]) for r in cand_outcomes if key_fn(r) in bmap]))
+    base_mean = float(np.mean([bmap[key_fn(r)] for r in cand_outcomes if key_fn(r) in bmap]))
+    mid_p = float(np.clip(0.5 * (cand_mean + base_mean), 0.1, 0.9))
+    slope = ELO_SCALE / (mid_p * (1.0 - mid_p))
+    se_elo = float(slope * se_d)
+    ci_lo = delta_elo - Z95 * se_elo
+    ci_hi = delta_elo + Z95 * se_elo
+    improved = bool((delta_elo >= min_delta_elo) and (p_val < alpha) and (mean_d > 0))
+    return {
+        "paired_games": n_pairs,
+        "delta_win_rate": round(mean_d, 4),
+        "delta_win_rate_se": round(se_d, 4),
+        "delta_elo": round(delta_elo, 1),
+        "delta_elo_se": round(se_elo, 1),
+        "delta_ci95": [round(ci_lo, 1), round(ci_hi, 1)],
+        "p_value": round(p_val, 6),
+        "improved": improved,
+    }
+
+
+def head_to_head_stats(
+    records: list[dict[str, Any]],
+    candidate_id: str,
+    baseline_id: str,
+    *,
+    min_delta_elo: float = 0.0,
+    alpha: float = 0.05,
+) -> dict[str, Any]:
+    """Paired seat-swapped head-to-head statistics between candidate and baseline."""
+    games = [g for g in _extract_cand_games(records, candidate_id) if g["opp_id"] == baseline_id]
+    if not games:
+        return {
+            "games": 0, "pairs": 0, "wins": 0.0, "win_rate": None,
+            "win_rate_ci95": None, "delta_elo": None, "delta_ci95": None,
+            "p_value": 1.0, "improved": False,
+        }
+    # Group seat-swapped pairs by (seed, cand_deck, opp_deck)
+    by_pair: dict[tuple, list[float]] = {}
+    for g in games:
+        k = (g["seed"], str(g["cand_deck"]), str(g["opp_deck"]))
+        by_pair.setdefault(k, []).append(float(g["y"]))
+    pair_scores = np.array([float(np.mean(vs)) for vs in by_pair.values()], dtype=float)
+    n_pairs = len(pair_scores)
+    n_games = len(games)
+    total_wins = float(sum(g["y"] for g in games))
+    wr = total_wins / n_games
+    lo_wr, hi_wr = wilson_ci(total_wins, n_games)
+
+    # Paired test around 0.5
+    mean_p = float(np.mean(pair_scores))
+    se_p = float(np.std(pair_scores, ddof=1) / sqrt(n_pairs)) if n_pairs > 1 else sqrt(max(wr * (1.0 - wr), 0.01) / max(n_games, 1))
+    z_stat = (mean_p - 0.5) / se_p if se_p > 1e-12 else (10.0 if mean_p > 0.5 else (-10.0 if mean_p < 0.5 else 0.0))
+    p_val = float(2.0 * _norm_sf(z_stat))
+
+    # Smoothed Jeffreys logit for finite Elo even at 0% / 100%
+    p_smooth = (total_wins + 0.5) / (n_games + 1.0)
+    delta_elo = float(ELO_SCALE * _logit(p_smooth))
+    elo_lo = float(ELO_SCALE * _logit(max(lo_wr, 1e-4)))
+    elo_hi = float(ELO_SCALE * _logit(min(hi_wr, 1.0 - 1e-4)))
+    improved = bool((delta_elo >= min_delta_elo) and (p_val < alpha) and (wr > 0.5))
+    return {
+        "games": n_games,
+        "pairs": n_pairs,
+        "wins": round(total_wins, 2),
+        "win_rate": round(wr, 4),
+        "win_rate_ci95": [round(lo_wr, 4), round(hi_wr, 4)],
+        "delta_elo": round(delta_elo, 1),
+        "delta_ci95": [round(elo_lo, 1), round(elo_hi, 1)],
+        "p_value": round(p_val, 6),
+        "improved": improved,
+    }

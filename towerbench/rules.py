@@ -1,25 +1,22 @@
 """The fixed rules of a TowerBench run (as stated on the site's Technical details page)."""
 
 ENGINE_REPO = "https://github.com/voonhous/crforge"
-ENGINE_TAG = "v16.635.13-range-16.635.10-16.635.13"
-ENGINE_COMMIT = "1f4243c4aec474199ba83edc329b651686c350c6"
-GAME_DATA = "16.635.8"
+ENGINE_TAG = "main-00739ac"
+ENGINE_COMMIT = "00739ac"
+GAME_DATA = "17.456.261213"
 
 DECISION_TICKS = 5
 """a decision every 5 ticks (250 ms)"""
 DECISION_DEADLINE_MS = 250.0
-"""real time: each decision is due within 250 ms of wall time (one decision interval), measured per
-bot, game and decision from the call that hands the bot its observation to the action it returns;
-a late decision is forfeited (the wait is applied, the late answer is dropped). The rule of the GPU runs
-(runs 2-31, before 9 Dec 2026); CPU-only runs use CPU_DECISION_DEADLINE_MS below."""
+"""reference GPU real-time target: 250 ms per decision (one decision interval), measured per
+bot call. Decisions above this threshold are not auto-forfeited and bots are not blanket-banned;
+slowness and faults are reviewed case-by-case so only egregiously slow search models are rejected."""
 CPU_DECISION_DEADLINE_MS = 2200.0
-"""CPU-only runs (since 9 Dec 2026): one dedicated CPU core per bot seat and no GPU; each decision is due
-within 2,200 ms on the reference core (Intel Core i7 11th gen, "Intel64 Family 6 Model 140"). That is the
-250 ms real-time deadline times the largest CPU-to-V100 slowdown measured on the board's GPU bots: at
-the 95th percentile of decision time, FirstLight Everlight 343 ms on the reference core vs 38.9 ms on a
-V100 (8.8x) and RoyaleFish v275 322 vs 40.7 ms (7.9x), so a bot that runs in real time on a V100 fits.
-On another CPU the deadline is scaled by that CPU's measured speed against the reference core
-(CPU_SPEED), and the run's manifest records the deadline it was played with."""
+"""lenient CPU fallback reference: CPU-only evaluation is allowed and does not disqualify games;
+models are given ample time on CPU so GPU-native models are not penalized when evaluated on CPU."""
+HANG_WATCHDOG_S = 3.0
+"""3 s hang watchdog for genuinely frozen bot calls; minor per-tick lag spikes never drop or
+replace decisions with WAIT or auto-forfeit."""
 CPU_SPEED = {"Intel64 Family 6 Model 140": 1.0, "Intel Core Processor (Haswell": 1.43}
 """decision-time ratio of a CPU to the reference core: the median over the bots timed on both
 (Lily IL 1.41, Lily PPO 1.30, Buttercup v2 1.45, RoyaleFish 12M 1.62, ... ; runs 18-31)"""
@@ -53,3 +50,47 @@ PLACEMENT_SWEEP_MATCHUPS = 3
 the most (in proportion to p(1 - p) at the current estimate)"""
 
 FORM_SLOTS = {"normal": 0, "evo": "slot_evolution", "hero": "slot_hero"}
+
+# Incremental evaluation protocol constants (earliest-of-three stopping, caps, Swiss seeding,
+# and minor-patch Gaussian innovation variance calibration).
+HEADLINE_TOP_P = 5
+"""places tested on Headline boards (Overall and Best Deck)"""
+HEADLINE_EPS = 0.015
+"""ordered top-P settling tolerance on Headline boards (1.5 pp in win rate against the field)"""
+HEADLINE_PRECISION_FLOOR = 0.020
+"""pairwise 95% CI half-width floor on Headline boards (2.0 pp): practical tie once reached"""
+
+DECK_TOP_P = 3
+"""places tested on Fixed-Deck boards"""
+DECK_EPS = 0.030
+"""ordered top-P settling tolerance on Fixed-Deck boards (3.0 pp in win rate against the field)"""
+DECK_PRECISION_FLOOR = 0.040
+"""pairwise 95% CI half-width floor on Fixed-Deck boards (4.0 pp): practical tie once reached"""
+
+STOPPING_DELTA = 0.05
+"""ordered top-P settling confidence failure rate (1 - delta = 95% posterior support)"""
+
+CAP_RESET_PER_MODEL = 1000
+"""hard fresh-game cap for a full season reset: 1,000 * N games (~2,000 appearances/model)"""
+CAP_ENTRANT = 2500
+"""hard fresh-game cap for a single entrant insertion (O(1) in field size N)"""
+CAP_PATCH_PER_MODEL = 150
+"""hard fresh-game cap for a minor balance patch: 150 * N fresh games"""
+
+PATCH_ESCALATE_WEIGHT = 0.50
+"""escalate a balance patch to a clean-slate full reset if exposed meta deck weight > 50%"""
+SWISS_ADJACENT_SHARE = 0.75
+"""share of reset seed-pass pairings placed in adjacent archived rank bands (sampling-only)"""
+
+DEFAULT_PATCH_Q = {
+    "q_mu0": 0.01,
+    "q_b0": 0.01,
+    "lam_b": 0.20,
+    "q_a0": 0.005,
+    "lam_a": 0.05,
+    "q_m0": 0.01,
+    "lam_m": 0.20,
+}
+"""default raw innovation variances (before logit-preserving recentering) for minor patches:
+general strength mu (q_mu0), piloting b(i,d) (q_b0 + lam_b * r(d)), defense a(i,h)
+(q_a0 + lam_a * r(h)), and antisymmetric matchup m(d,h) (q_m0 + lam_m * max(r(d), r(h)))."""
