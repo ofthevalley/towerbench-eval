@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "towerbench"
 version = "0.2.0"
-description = "Evaluation SDK and CLI for Clash Royale bots targeting crforge"
+description = "Local self-evaluation toolkit for Clash Royale AI training: diagnostics, benchmarks, calibrated Elo estimates, and visual analytics."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"

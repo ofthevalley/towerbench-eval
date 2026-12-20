@@ -2,14 +2,14 @@
 
 `towerbench-eval` is a Python evaluation library and CLI for Clash Royale bots targeting the [`crforge`](https://github.com/voonhous/crforge) training environment. It provides standardized diagnostic tests, automated evaluation hooks, and calibrated local Elo estimates on an actively-updated top-ladder meta deck pool — built for training stronger models and/or running automated research loops.
 
+![TowerBench Eval dashboard preview](docs/dashboard_preview.png)
+
 ## Key Features
 
 - **Diagnostic checks** (`towerbench test`): Verifies interface compliance, action-mask legality, seat symmetry, card/Evolution/Champion-ability handling, state-reset hygiene, and decision latency before committing compute to training or evaluation.
 - **Local evaluation** (`towerbench eval`): Evaluates a bot as a **Specialist** (on a user-supplied deck) or a **Generalist** (across a top-ladder meta deck pool) against a configurable pool of reference opponents, producing an Unofficial ELO Estimate.
 - **Metrics:** Outputs structured JSON metrics, interactive HTML/PDF analytics dashboards, and JSONL failure replays for diagnosing mistakes and training better models.
 - **Programmable Python SDK** (`import towerbench as tb`): Integrates directly into training loops (W&B / TensorBoard logging with fixed seeds for smoother Elo curves) and automated keep-or-revert experiment loops (machine-readable JSON output and deterministic exit codes).
-
-![TowerBench Eval dashboard preview](docs/dashboard_preview.png)
 
 
 ## Installation
