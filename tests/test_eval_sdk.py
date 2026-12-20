@@ -303,10 +303,20 @@ def test_plotting_writes_pngs_and_pdf(tmp_path):
             "hog-rider": {"golemsmash-v1": {"games": 4, "wins": 1.0}, "crrl-ppo-724m-v1": {"games": 4, "wins": 2.0}},
             "royal-hogs": {"golemsmash-v1": {"games": 4, "wins": 1.0}, "crrl-ppo-724m-v1": {"games": 4, "wins": 2.5}},
         },
+        "runtime": {
+            "latency_p50_ms": 12.4, "latency_p95_ms": 24.1, "latency_max_ms": 58.0,
+            "non_wait_p50_ms": 14.2, "non_wait_p95_ms": 28.5, "non_wait_max_ms": 61.0,
+            "hangs": 0, "illegal_actions": 0, "bot_errors": 0, "faults": 0,
+            "decisions": 12000, "card_plays": 420, "ability_windows": 200, "ability_plays": 12,
+        },
+        "outcomes": [
+            {"game": "g0", "seat": 0, "opp_id": "golemsmash-v1", "y": 0.0, "cand_crowns": 0, "opp_crowns": 2, "duration_s": 145.0, "card_plays": 19},
+            {"game": "g1", "seat": 1, "opp_id": "royalefish-general-12m-v424k-r2", "y": 1.0, "cand_crowns": 2, "opp_crowns": 1, "duration_s": 215.0, "card_plays": 24},
+        ],
     }
     paths = PL.save_eval_plots(summary, tmp_path)
     names = {p.name for p in paths}
-    assert {"elo_ladder.png", "opponent_breakdown.png", "deck_heatmap.png", "report.pdf"} <= names
+    assert {"elo_ladder.png", "diagnostics.png", "deck_heatmap.png", "report.pdf"} <= names
     assert all(p.stat().st_size > 1000 for p in paths)
 
 

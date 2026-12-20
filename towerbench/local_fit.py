@@ -104,7 +104,7 @@ def _extract_cand_games(records: list[dict[str, Any]], candidate_id: str) -> lis
             y = 1.0 - float(score0)
         else:
             continue
-        out.append({
+        row: dict[str, Any] = {
             "game": rec.get("game"),
             "matchup": rec.get("matchup"),
             "seed": rec.get("seed"),
@@ -113,7 +113,34 @@ def _extract_cand_games(records: list[dict[str, Any]], candidate_id: str) -> lis
             "cand_deck": cand_deck,
             "opp_deck": opp_deck,
             "y": y,
-        })
+        }
+        crowns = rec.get("crowns")
+        if isinstance(crowns, (list, tuple)) and len(crowns) == 2:
+            row["cand_crowns"] = int(crowns[seat])
+            row["opp_crowns"] = int(crowns[1 - seat])
+        end_tick = rec.get("end_tick")
+        if end_tick is not None:
+            row["duration_s"] = round(float(end_tick) / 20.0, 2)
+        cplays = rec.get("card_plays")
+        if isinstance(cplays, (list, tuple)) and len(cplays) == 2:
+            row["card_plays"] = int(cplays[seat])
+        aw = rec.get("ability_windows")
+        ap = rec.get("ability_plays")
+        if isinstance(aw, (list, tuple)) and len(aw) == 2:
+            row["ability_windows"] = int(aw[seat])
+        if isinstance(ap, (list, tuple)) and len(ap) == 2:
+            row["ability_plays"] = int(ap[seat])
+        lm = rec.get("latency_ms")
+        if isinstance(lm, (list, tuple)) and len(lm) == 2 and isinstance(lm[seat], dict):
+            for k in ("p50", "p95", "max"):
+                if lm[seat].get(k) is not None:
+                    row[f"latency_{k}_ms"] = float(lm[seat][k])
+        nw = rec.get("non_wait_latency_ms")
+        if isinstance(nw, (list, tuple)) and len(nw) == 2 and isinstance(nw[seat], dict):
+            for k in ("p50", "p95", "max"):
+                if nw[seat].get(k) is not None:
+                    row[f"non_wait_{k}_ms"] = float(nw[seat][k])
+        out.append(row)
     return out
 
 

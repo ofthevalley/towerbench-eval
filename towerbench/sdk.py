@@ -106,7 +106,11 @@ def _save_failure_replays(records: list[dict[str, Any]], candidate_id: str,
 
 def _aggregate_runtime_stats(records: list[dict[str, Any]], candidate_id: str) -> dict[str, Any]:
     p50_all: list[float] = []
+    p95_all: list[float] = []
+    max_all: list[float] = []
     p50_nw: list[float] = []
+    p95_nw: list[float] = []
+    max_nw: list[float] = []
     illegal = 0
     decisions = 0
     errors = 0
@@ -115,11 +119,19 @@ def _aggregate_runtime_stats(records: list[dict[str, Any]], candidate_id: str) -
     ability_windows = 0
     ability_plays = 0
     card_plays = 0
+    games_n = 0
+    seat_wins = [0.0, 0.0]
+    seat_games = [0, 0]
+    seat_plays = [0, 0]
+    hardware = None
     for rec in records:
+        if hardware is None and isinstance(rec.get("hardware"), dict):
+            hardware = rec["hardware"]
         seats = rec["seats"]
         if candidate_id not in seats:
             continue
         seat = 0 if seats[0] == candidate_id else 1
+        games_n += 1
         illegal += int(rec["illegal"][seat])
         decisions += int(rec["decisions"][seat])
         errors += int(rec["bot_errors"][seat])
@@ -128,16 +140,34 @@ def _aggregate_runtime_stats(records: list[dict[str, Any]], candidate_id: str) -
             faults += 1
         ability_windows += int(rec.get("ability_windows", [0, 0])[seat])
         ability_plays += int(rec.get("ability_plays", [0, 0])[seat])
-        card_plays += int(rec.get("card_plays", [0, 0])[seat])
-        lm = rec["latency_ms"][seat].get("p50")
-        nw = rec["non_wait_latency_ms"][seat].get("p50")
-        if lm is not None:
-            p50_all.append(float(lm))
-        if nw is not None:
-            p50_nw.append(float(nw))
+        cp = int(rec.get("card_plays", [0, 0])[seat])
+        card_plays += cp
+        seat_plays[seat] += cp
+        score0 = rec.get("score_seat0")
+        if score0 is not None and rec.get("fault") is None and not rec.get("truncated"):
+            seat_games[seat] += 1
+            seat_wins[seat] += float(score0) if seat == 0 else (1.0 - float(score0))
+        lm = rec["latency_ms"][seat]
+        nw = rec["non_wait_latency_ms"][seat]
+        if lm.get("p50") is not None:
+            p50_all.append(float(lm["p50"]))
+        if lm.get("p95") is not None:
+            p95_all.append(float(lm["p95"]))
+        if lm.get("max") is not None:
+            max_all.append(float(lm["max"]))
+        if nw.get("p50") is not None:
+            p50_nw.append(float(nw["p50"]))
+        if nw.get("p95") is not None:
+            p95_nw.append(float(nw["p95"]))
+        if nw.get("max") is not None:
+            max_nw.append(float(nw["max"]))
     return {
         "latency_p50_ms": round(float(np.median(p50_all)), 2) if p50_all else None,
+        "latency_p95_ms": round(float(np.median(p95_all)), 2) if p95_all else None,
+        "latency_max_ms": round(float(max(max_all)), 2) if max_all else None,
         "non_wait_p50_ms": round(float(np.median(p50_nw)), 2) if p50_nw else None,
+        "non_wait_p95_ms": round(float(np.median(p95_nw)), 2) if p95_nw else None,
+        "non_wait_max_ms": round(float(max(max_nw)), 2) if max_nw else None,
         "illegal_actions": illegal,
         "illegal_rate": round(illegal / max(decisions, 1), 6),
         "bot_errors": errors,
@@ -145,9 +175,15 @@ def _aggregate_runtime_stats(records: list[dict[str, Any]], candidate_id: str) -
         "faults": faults,
         "decisions": decisions,
         "card_plays": card_plays,
+        "plays_per_game": round(card_plays / games_n, 2) if games_n > 0 else None,
+        "seat0_win_rate": round(seat_wins[0] / seat_games[0], 4) if seat_games[0] > 0 else None,
+        "seat1_win_rate": round(seat_wins[1] / seat_games[1], 4) if seat_games[1] > 0 else None,
+        "seat0_plays_per_game": round(seat_plays[0] / max(seat_games[0], 1), 2) if seat_games[0] > 0 else None,
+        "seat1_plays_per_game": round(seat_plays[1] / max(seat_games[1], 1), 2) if seat_games[1] > 0 else None,
         "ability_windows": ability_windows,
         "ability_plays": ability_plays,
         "hero_ability_rate": round(ability_plays / ability_windows, 4) if ability_windows > 0 else None,
+        "hardware": hardware,
     }
 
 

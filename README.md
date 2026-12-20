@@ -2,14 +2,15 @@
 
 `towerbench-eval` is a Python evaluation library and CLI for Clash Royale bots targeting the [`crforge`](https://github.com/voonhous/crforge) training environment. It provides standardized diagnostic tests, automated evaluation hooks, and calibrated local Elo estimates on an actively-updated top-ladder meta deck pool — built for training stronger models and/or running automated research loops.
 
-## Features
+## Key Features
 
-- **Diagnostic checks (`towerbench test`):** Verifies interface compliance, action-mask legality, seat symmetry, card/Evolution/Champion-ability handling, state-reset hygiene, and decision latency before committing compute to training or evaluation.
-- **Local evaluation (`towerbench eval`):** Evaluates a bot as a **Specialist** (on a user-supplied deck) or a **Generalist** (across a top-ladder meta deck pool) against a configurable pool of reference opponents, producing an **Unofficial ELO Estimate** (± 95% CI).
-- **Metrics:** Outputs structured JSON metrics, PNG/PDF summary charts, and JSONL failure replays for diagnosing mistakes and training better models.
-- **Programmable Python SDK (`import towerbench as tb`):** Integrates directly into training loops (W&B / TensorBoard logging with fixed seeds for smoother Elo curves) and automated keep-or-revert experiment loops (`tb.Evaluator.compare`, `tb.head_to_head`, machine-readable JSON output, and deterministic exit codes).
+- **Diagnostic checks** (`towerbench test`): Verifies interface compliance, action-mask legality, seat symmetry, card/Evolution/Champion-ability handling, state-reset hygiene, and decision latency before committing compute to training or evaluation.
+- **Local evaluation** (`towerbench eval`): Evaluates a bot as a **Specialist** (on a user-supplied deck) or a **Generalist** (across a top-ladder meta deck pool) against a configurable pool of reference opponents, producing an Unofficial ELO Estimate.
+- **Metrics:** Outputs structured JSON metrics, interactive HTML/PDF analytics dashboards, and JSONL failure replays for diagnosing mistakes and training better models.
+- **Programmable Python SDK** (`import towerbench as tb`): Integrates directly into training loops (W&B / TensorBoard logging with fixed seeds for smoother Elo curves) and automated keep-or-revert experiment loops (machine-readable JSON output and deterministic exit codes).
 
----
+![TowerBench Eval dashboard preview](docs/dashboard_preview.png)
+
 
 ## Installation
 
@@ -19,7 +20,6 @@ Requires Python 3.11+ and a local [`crforge`](https://github.com/voonhous/crforg
 pip install git+https://github.com/ofthevalley/towerbench-eval.git
 ```
 
----
 
 ## Wrapping a Policy
 
@@ -54,7 +54,6 @@ class MyBot(tb.SingleGameBot):
 
 We provide a utility `tb.PublicLookahead` for 1-ply forward physics projection on public state, which is optional and could be helpful for bot training.
 
----
 
 ## Diagnostic Checks (`towerbench test`)
 
@@ -87,7 +86,6 @@ Result: PASS
 
 Exit code is `0` on pass and `1` on hard failure (`--strict` also fails on warnings).
 
----
 
 ## Local Evaluation (`towerbench eval`)
 
@@ -107,26 +105,25 @@ towerbench eval --bot my_bot:make --games 120
 towerbench eval --bot my_bot:make --budget fast --out ./tb_report --plots --save-failures 5 --resume
 ```
 
-Example terminal summary (from a real 60-game `--budget fast` run, with anonymized bot name and lightly jittered values):
+Example terminal summary (illustrative 180-game `--budget standard` run):
 
 ```text
 TowerBench Eval [Unofficial ELO Estimate] — snapshot 17.456.261213-20261219
-Mode: Generalist (20 meta decks) | Games: 60 paired | Opponents: golemsmash-v1, crrl-ppo-724m-v1, royalefish-general-12m-v424k-r2
+Mode: Generalist (20 meta decks) | Games: 180 paired | Opponents: golemsmash-v1, crrl-ppo-724m-v1, royalefish-general-12m-v424k-r2
 
-  Estimated Elo:    958 ± 118   (95% CI: 840 .. 1076)
-  Meta Win Rate:    21.4% (95% CI: 12.1% .. 34.8%)
-  Latency (p50):    108.4 ms overall | 114.2 ms non-WAIT | 0 hangs (>3.0s)
+  Estimated Elo:    1334 ± 52   (95% CI: 1282 .. 1386)
+  Meta Win Rate:    56.8% (95% CI: 49.4% .. 63.9%)
+  Latency (p50):    24.6 ms overall | 27.1 ms non-WAIT | 0 hangs (>3.0s)
 
-  vs golemsmash-v1                        0.0 / 20   (  0.0%)
-  vs crrl-ppo-724m-v1                     1.0 / 20   (  5.0%)
-  vs royalefish-general-12m-v424k-r2      8.0 / 20   ( 40.0%)
+  vs golemsmash-v1                        16.0 / 60   ( 26.7%)
+  vs crrl-ppo-724m-v1                     34.0 / 60   ( 56.7%)
+  vs royalefish-general-12m-v424k-r2      51.0 / 60   ( 85.0%)
 
-Saved ./tb_report/summary.json, ./tb_report/report.pdf, 5 JSONL replays in ./tb_report/replays/
+Saved ./tb_report/summary.json, ./tb_report/report.html, ./tb_report/report.pdf, 5 JSONL replays in ./tb_report/replays/
 ```
 
-All local reports, charts, and JSON outputs are tagged **`Unofficial ELO Estimate`**. Saved failure replays are structured JSONL game logs (seed, decks, per-tick actions, crowns, faults). With `--plots`, the toolkit writes PNG charts and a combined `report.pdf` (Elo placement vs. reference opponents, opponent breakdown with 95% CIs, and a deck × opponent win-rate heatmap).
+All local reports, charts, and JSON outputs are tagged **`Unofficial ELO Estimate`**. Saved failure replays are structured JSONL game logs (seed, decks, per-tick actions, crowns, faults). With `--plots`, the toolkit writes a self-contained `report.html` dashboard, a print-ready `report.pdf`, and PNG summary charts (Elo placement + opponent scoreboard, gameplay & runtime diagnostics, and a sorted deck × opponent win-rate heatmap).
 
----
 
 ## Training Dashboards & Automated Research Loops
 
@@ -181,7 +178,6 @@ towerbench eval --bot my_bot:make --budget fast --seed 42 --json ./cand.json --q
 towerbench compare --candidate ./cand.json --baseline ./best.json --json -
 ```
 
----
 
 ## Reference Opponents
 
@@ -206,7 +202,6 @@ Authors can customize the opponent list to match their model's strength or runti
 - **Calibrated subset:** `--opponents golemsmash-v1,crrl-ppo-724m-v1` (or `--opponents onnx` when PyTorch is not installed). Local calibration works on any subset of reference opponents.
 - **Custom local opponent:** `--opponent my_bot:make_prev` runs direct seat-swapped games against a previous checkpoint or any user-supplied bot.
 
----
 
 ## Deck Specification (`--deck`)
 
@@ -229,7 +224,6 @@ To inspect the exact 8-card lists, Evo/Hero forms, Tower Troops, and meta weight
 towerbench decks
 ```
 
----
 
 ## Engine Versions & Snapshots
 
@@ -240,13 +234,11 @@ towerbench decks
   ```
 - **Offline mode & version migration:** Pass `--offline` to evaluate using previously cached data without network access. To test a model trained on an older game-data version against a newer `crforge` build before retraining, wrap it with `tb.VocabRemap` (which remaps card IDs by name).
 
----
 
 ## Evaluation Methodology
 
 The detailed mathematical framework behind the ELO model is described in this [**technical report as HTML**](https://ofthevalley.cc/blog/towerbench-eval/) or [**as PDF**](https://ofthevalley.cc/assets/papers/towerbench-eval.pdf).
 
----
 
 ## Official Leaderboard Submissions
 
