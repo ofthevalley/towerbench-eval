@@ -24,9 +24,15 @@ For statistical rating methodology and adaptive match scheduling, see the [Tower
 
 ## Match & Scoring Rules
 
-- **Deck pool:** Official leaderboard evaluations use a fixed pool of 200 top-ladder meta decks across meta archetypes. Every generalist entrant is tested across all archetypes.
+- **Deck pool:** Official leaderboard evaluations use an active top-ladder meta deck pool updated periodically from ranked replays (run `towerbench decks` to inspect the active snapshot's exact decks and weights). Every generalist entrant is tested across all archetypes in the pool.
 - **Paired games:** Every matchup is played twice with the same random seed and swapped seats (each bot keeps its assigned deck across both games) to cancel battle RNG and true-red/true-blue seat asymmetry.
 - **Draws & faults:** Draws count as `0.5` wins. Faulted, crashed, or truncated games are excluded from the rating fit and reviewed case by case.
+
+## Fair Play Principle
+
+TowerBench makes an opinionated choice to enforce **human-equivalent fair play** at the observation-schema level: bots only receive public seat state (their own deck/slots/tower and what has been visibly played on the arena — never the opponent's hidden hand, unrevealed deck, true elixir, or battle RNG). While evaluating omniscient bots is technically possible, there is no principled boundary once hidden information is allowed, so restricting the schema to public state is required to keep rankings fair and comparable.
+
+`towerbench test` explicitly checks this fair-play boundary (hidden-deck invariance before cards are revealed).
 
 ## Hardware & Timing Policy
 
