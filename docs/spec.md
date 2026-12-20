@@ -1,0 +1,45 @@
+# TowerBench Environment & Evaluation Specification
+
+This document specifies the simulation environment, match rules, hardware/timing policy, and adapter constraints used by TowerBench and `towerbench-eval`.
+
+For statistical rating methodology and adaptive match scheduling, see the [TowerBench technical report](https://ofthevalley.cc/blog/towerbench-eval/) ([PDF](https://ofthevalley.cc/assets/papers/towerbench-eval.pdf)). For versioned calibration snapshots, see [`docs/snapshots.md`](snapshots.md).
+
+## Simulation Environment
+
+| Parameter | Value |
+|---|---|
+| Simulator | [`crforge`](https://github.com/voonhous/crforge) (`main-00739ac`, commit `00739ac`) |
+| Game data | `17.456.261213` (see `towerbench snapshots` for active & frozen editions) |
+| Environment wrapper | `crforge-env 0.1.0` |
+| Observation | Schema 4 — `7,024` `int32` values per seat (public seat state only) |
+| Action space | `2,307` discrete actions (legal action mask provided every decision tick) |
+| Battle mode | 1v1 ladder battle |
+| Card level | 11 |
+| Tower level | 11 |
+| Simulation tick | 50 ms |
+| Decision interval | 5 ticks (250 ms game time) |
+| Command delay | 20 ticks (1.0 s) |
+| Regulation time | 180 s |
+| Overtime | Up to 120 s |
+
+## Match & Scoring Rules
+
+- **Deck pool:** Official leaderboard evaluations use a fixed pool of 200 top-ladder meta decks across meta archetypes. Every generalist entrant is tested across all archetypes.
+- **Paired games:** Every matchup is played twice with the same random seed and swapped seats (each bot keeps its assigned deck across both games) to cancel battle RNG and true-red/true-blue seat asymmetry.
+- **Draws & faults:** Draws count as `0.5` wins. Faulted, crashed, or truncated games are excluded from the rating fit and reviewed case by case.
+
+## Hardware & Timing Policy
+
+- **Standard hardware:** 1 dedicated CPU core and 1 NVIDIA GPU (V100 or newer) per bot.
+- **CPU-only fallback:** Permitted as a lenient fallback with ample time so GPU-native models are not penalized; running on CPU does not disqualify games.
+- **Reference timing:** 250 ms real-time reference target per decision on standard GPU hardware.
+  - A seat's first decision in each game is an untimed warm-up (model load / compilation).
+  - Batched bots are timed per call.
+  - Decisions exceeding 250 ms are not automatically forfeited and bots are not blanket-banned; slowness is reviewed case by case so only egregiously slow search models are rejected.
+
+## Adapters & Diagnostics
+
+- **Translation adapters:** Bots trained for other simulators or earlier game-data versions run through an adapter that translates observations and actions.
+  - Feature computation derived strictly from visible public game state (no hidden opponent hand, elixir, or battle RNG) is permitted as long as it is not egregious.
+  - Models trained on an earlier data version receive card-name vocabulary translation, with proxy mappings only where an unseen card or form would otherwise be missing.
+- **Pre-submission diagnostics:** Run `towerbench test --bot <module:factory>` before training or submitting to verify interface compliance, action-mask legality, seat symmetry, Evolution/Champion ability handling, state-reset hygiene, and decision latency.
