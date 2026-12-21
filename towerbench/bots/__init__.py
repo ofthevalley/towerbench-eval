@@ -40,6 +40,10 @@ class Game:
     rng: np.random.Generator = field(repr=False, default=None)
     """this seat's own generator, seeded from the game seed, seat, and bot id (the battle seed is
     never exposed)"""
+    card_level: int = 11
+    """card level for this battle (11 for all calibrated TowerBench evaluations)"""
+    tower_level: int = 11
+    """tower level for this battle (11 for all calibrated TowerBench evaluations)"""
 
     @property
     def decks(self) -> tuple[list[str], list[str]]:
@@ -57,6 +61,11 @@ class Bot:
     """Batched bot interface: one ``act(envs, seats)`` call receives all active games at once."""
 
     needs_fields: bool = False
+    hidden_reads: tuple[str, ...] = ()
+    """Optional public-equivalent hidden fields (e.g. ``towerbench.ENEMY_ABILITY_PUBLIC_READS``)."""
+    needs_oracle: bool = False
+    """Set True to receive a fair-play :class:`towerbench.PublicLookahead` in ``bind(view, reg, oracle)``."""
+    oracle_reseed: int = 20261217
     max_batch: int | None = None
     """at most this many rows per ``act`` call, each call timed apart; None: all rows in one call"""
 

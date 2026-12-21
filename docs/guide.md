@@ -42,7 +42,82 @@ Subclass `tb.Bot` for a batched `act(envs, seats)` call that receives all active
 
 ### Optional Public-State Lookahead (`tb.PublicLookahead`)
 
-`tb.PublicLookahead` provides optional 1-ply forward physics projection strictly on visible public state.
+Set `needs_oracle = True` on a `tb.Bot` or `tb.SingleGameBot` subclass to receive a fair-play `tb.PublicLookahead` instance in `bind(view, registry, oracle)` for optional 1-ply forward physics projection strictly on visible public state.
+
+---
+
+## Adapting Non-`crforge` Models
+
+If your model was trained in a custom simulator or on live-game data rather than natively on `crforge` Schema 4, `towerbench` provides fair-play adapter helpers to bridge the most common observation, table, coordinate, and legality differences:
+
+### 1. Safe Observation Parsing & Static Game Tables (`tb.parse_obs`, `view.static_tables()`)
+
+Raw Schema 4 observations (`7,024` `int32` values) use `-1` as an "unknown / not shown on screen" sentinel in several places that frequently cause silent bugs when indexed directly:
+- **Undamaged enemy troops** with hidden health bars report `hp = -1` (not dead) and `shield = -1` until first damaged.
+- **Underground enemy trails** (Miner / Goblin Drill) report `row = -1` until surfacing (`vocab[-1]` in Python would silently pick the last vocabulary entry).
+- **Fallen towers** remain in the entity list with `flags & F_ALIVE == 0`.
+- **Enemy play rows** only reveal `card`/`cast`/`form` when `card_shown` is set and `(x, y)` when `point_shown` is set.
+
+Use `tb.parse_obs(...)` together with `self.vector.static_tables()` (cached per game-data version) to read both dynamic observations and static card/unit/buff stats not carried per-tick in Schema 4 (all card costs, evolution cycle counts, `hit_speed_ms`, level-scaled `shield_hitpoints`, buff stun/slow/rage flags, and spawned-unit-to-card reverse lookup):
+
+```python
+import towerbench as tb
+
+class ExternalAdapterBot(tb.SingleGameBot):
+    def bind(self, vector, registry=None):
+        super().bind(vector, registry)
+        self.tables = vector.static_tables()  # card_cost, entity_info, buff_info, unit_shield_max, infer_card_for_row
+
+    def new_player(self, env, seat, game):
+        return MyState(game.deck, game.slots, game.card_level, game.tower, game.opponent_tower)
+
+    def player_act(self, player, env, seat) -> int:
+        obs = tb.parse_obs(
+            self.vector.observations[env, seat],
+            self.vector.schema,
+            self.vector.vocabulary,
+            self.vector.buff_names,
+            static_tables=self.tables,
+            card_level=self.vector.card_level,
+        )
+        mask = self.vector.masks[env, seat]
+        # Check obs.last_run_refusal if your adapter maintains shadow state across the 20-tick command delay
+        slot, col, row = player.decide(obs, mask)
+        return tb.snap_action(slot, col, row, mask, self.vector.schema, max_dist=3.0)
+```
+
+### 2. Coordinate Frames & Mask Rule 2 Snapping
+
+- **Seat frame vs. battle frame:** `crforge` delivers observations and expects actions in the seat's own frame (`y = 0` at own back line, `x` increasing right). Seat 0 mirrors X relative to the absolute battle frame (`battle_x = 18000 - seat_x`), while seat 1 mirrors Y (`battle_y = 32000 - seat_y`). Use `tb.seat_to_battle`, `tb.battle_to_seat`, `tb.seat_tile_to_battle`, `tb.battle_tile_to_seat`, and `tb.seat_delta_to_battle` instead of hand-rolling transforms.
+- **Mask Rule 2 (`MASK_LANDING_TILES`):** `crforge`'s legal mask only opens exact landing tiles (unlike live Clash Royale, which snaps drops on river/bridges/occupied tiles). Use `tb.snap_action(slot, col, row, mask, schema)` to snap a model's chosen tile onto the nearest legal landing tile instead of emitting illegal actions or falling back to `WAIT`.
+- **20-tick command delay & run refusals:** An action legal at decision tick `t` can still be refused when it executes at `t + 20` (for example, if a building was placed on that tile in the meantime). Shadow-board or state-tracking adapters should monitor `obs.last_run_refusal` / `obs.last_ability_run_refusal` (and `own.plays.*` via `needs_fields = True`) so they never silently drift out of sync.
+
+### 3. Named Field Export (`needs_fields = True`)
+
+To read `crforge`'s structured `FieldExport` arrays (including `own.plays.*`, `entity.visible`, and all named `public`/`seat` fields), set `needs_fields = True` on your `Bot` / `SingleGameBot` subclass. If your model also reads enemy champion ability readiness/cooldown/charges (permitted under TowerBench's public-state rules), opt into `tb.ENEMY_ABILITY_PUBLIC_READS`:
+
+```python
+class FieldAwareBot(tb.SingleGameBot):
+    needs_fields = True
+    hidden_reads = tb.ENEMY_ABILITY_PUBLIC_READS  # optional; other hidden fields are rejected
+
+    def bind(self, vector, registry=None):
+        super().bind(vector, registry)
+        self.F = registry.view(
+            vector.fields,
+            ["game.tick", "own.plays.count", "own.plays.card", "entity.visible", *tb.ENEMY_ABILITY_PUBLIC_READS],
+        )
+```
+
+Call `registry.allowed_fields()` in `bind()` to inspect every field name your bot may legally read.
+
+### 4. Shareable Diagnostic Analytics (`--diagnostics` / `diagnostics.txt`)
+
+Whenever `towerbench test` hits a warning or failure — or `towerbench eval` detects bot errors, illegal actions, run-time refusals, coordinate asymmetry, or mid/late-game 10-elixir stalls — it prints a self-contained **`TowerBench Adapter Diagnostic Report`** block (with zero local paths or hostnames) summarizing refusal codes with card/tile samples, seat-0 vs. seat-1 tile distributions, stall snapshots, exception traces, and automated compatibility hints.
+
+- Force printing it even on passing runs with `--diagnostics` (`-v`) on `towerbench test` or `towerbench eval`.
+- When `--out DIR` is passed to `towerbench eval`, the same report is saved to `DIR/diagnostics.txt` and structured under `"diagnostics"` in `DIR/summary.json`.
+- In Python, call `res.format_diagnostic_report()` on any `TestResult` or `EvalResult`.
 
 ---
 

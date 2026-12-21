@@ -37,7 +37,7 @@ def cmd_test(a) -> int:
         _emit_json(res.to_dict(), "-")
     else:
         if not a.quiet:
-            print(res.format_text())
+            print(res.format_text(verbose=bool(a.diagnostics)))
         if a.json:
             _emit_json(res.to_dict(), a.json)
     ok = res.passed_strict() if a.strict else res.passed
@@ -68,9 +68,11 @@ def cmd_eval(a) -> int:
         _emit_json(res.summary(), "-")
     else:
         if not a.quiet:
-            print(res.format_text())
+            print(res.format_text(verbose=bool(a.diagnostics)))
             if a.out:
                 extras = []
+                if (Path(a.out) / "diagnostics.txt").exists():
+                    extras.append(f"{a.out}/diagnostics.txt")
                 if a.plots:
                     extras.append(f"{a.out}/report.html")
                     if (Path(a.out) / "report.pdf").exists():
@@ -149,6 +151,8 @@ def add_sdk_subcommands(sub) -> None:
     p_test.add_argument("--deck", default=None, help="optional specialist deck (crforge JSON, Supercell URL, or API JSON)")
     p_test.add_argument("--level", type=int, default=None, help="card and tower level override (default: 11, Tournament Standard)")
     p_test.add_argument("--strict", action="store_true", help="treat warnings as exit code 1")
+    p_test.add_argument("-v", "--diagnostics", action="store_true",
+                        help="always print the copy-paste diagnostic analytics report (printed automatically on warnings/failures)")
     p_test.add_argument("--snapshot", default="auto")
     p_test.add_argument("--offline", action="store_true")
     p_test.add_argument("--install", default=None)
@@ -178,6 +182,8 @@ def add_sdk_subcommands(sub) -> None:
     p_eval.add_argument("--resume", action="store_true", help="resume an interrupted run in --out by skipping completed games")
     p_eval.add_argument("--plots", action="store_true", help="write PNG charts and combined report.pdf into --out")
     p_eval.add_argument("--save-failures", type=int, default=5, help="number of worst-loss/fault JSONL replays to save")
+    p_eval.add_argument("-v", "--diagnostics", action="store_true",
+                        help="always print the copy-paste diagnostic analytics report (printed automatically when adapter issues are detected)")
     p_eval.add_argument("--jvm-arg", action="append")
     p_eval.add_argument("--json", default=None, help="write JSON summary to PATH or '-' for stdout")
     p_eval.add_argument("--quiet", action="store_true")

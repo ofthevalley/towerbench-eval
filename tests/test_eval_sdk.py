@@ -167,17 +167,37 @@ def test_snapshot_version_matching_and_frozen_cutoff(tmp_path):
     assert r16.snapshot_id == "16.635.8-20261205"
     assert r16.frozen_notice is not None and "frozen cutoff edition 16.635.8" in r16.frozen_notice
 
-    # 3. Bump-proof min(crforge, published): newer local crforge cleanly uses latest compatible snapshot
-    r_ahead = REF.resolve_snapshot("auto", local_game_data="18.999.0", offline=True, cache_dir=cache_dir)
+    # 3. Bump-proof same-major min(crforge, published): newer minor/patch local crforge cleanly uses latest compatible snapshot
+    r_ahead = REF.resolve_snapshot("auto", local_game_data="17.999.0", offline=True, cache_dir=cache_dir)
     assert r_ahead.game_data == "17.456.261213"
-    assert r_ahead.frozen_notice is not None and "18.999.0" in r_ahead.frozen_notice
+    assert r_ahead.frozen_notice is not None and "17.999.0" in r_ahead.frozen_notice
     assert r_ahead.version_mismatch_warning is None
+
+    # 3a. Cross-major local crforge (e.g. 18.x when only 17.x published) raises SnapshotVersionMismatchError unless allow_mismatch=True
+    with pytest.raises(REF.SnapshotVersionMismatchError, match="major version"):
+        REF.resolve_snapshot("auto", local_game_data="18.0.0", offline=True, cache_dir=cache_dir)
+    r_maj = REF.resolve_snapshot("auto", local_game_data="18.0.0", offline=True, allow_mismatch=True, cache_dir=cache_dir)
+    assert r_maj.game_data == "17.456.261213"
+    assert r_maj.version_mismatch_warning is not None and "major version" in r_maj.version_mismatch_warning
 
     # 3b. Local crforge OLDER than all published editions raises SnapshotVersionMismatchError unless allow_mismatch=True
     with pytest.raises(REF.SnapshotVersionMismatchError):
         REF.resolve_snapshot("auto", local_game_data="15.0.0", offline=True, cache_dir=cache_dir)
     r_mis = REF.resolve_snapshot("auto", local_game_data="15.0.0", offline=True, allow_mismatch=True, cache_dir=cache_dir)
     assert r_mis.version_mismatch_warning is not None
+
+    # 3c. Deck-validity guard against local crforge TableCatalog catches missing cards / Evo / Hero forms
+    bad_tables = tmp_path / "tables_missing_cards"
+    bad_tables.mkdir()
+    (bad_tables / "spells_characters.json").write_text(json.dumps({
+        "version": "17.456.261213",
+        "id": 26,
+        "rows": {"Knight": {"index": 0}, "Archer": {"index": 1}},
+    }), encoding="utf-8")
+    with pytest.raises(REF.SnapshotVersionMismatchError, match="unsupported by local crforge tables"):
+        REF.resolve_snapshot("auto", tables=bad_tables, offline=True, cache_dir=cache_dir)
+    r_bad = REF.resolve_snapshot("auto", tables=bad_tables, offline=True, allow_mismatch=True, cache_dir=cache_dir)
+    assert r_bad.version_mismatch_warning is not None and "unsupported by local crforge tables" in r_bad.version_mismatch_warning
 
     # 4. Bundled fallback works on completely empty offline cache
     r_fb = REF.resolve_snapshot("auto", local_game_data="17.456.261213", offline=True, cache_dir=tmp_path / "empty")

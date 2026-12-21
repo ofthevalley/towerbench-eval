@@ -155,7 +155,7 @@ class VocabRemap(Bot):
         self.max_batch = getattr(inner, "max_batch", None)
         self.missing: list[str] = []
 
-    def bind(self, vector, registry=None):
+    def bind(self, vector, registry=None, oracle=None):
         self.real = vector
         self.proxies = proxies_for(getattr(vector, "data_version", None), self.voc["data_version"])
         self.lut, self.missing = translation(list(vector.vocabulary), self.voc["names"], self.proxies)
@@ -166,7 +166,10 @@ class VocabRemap(Bot):
         self._buf_ro.flags.writeable = False
         self._translate_all()
         self.view.observations = self._buf_ro
-        self.inner.bind(self.view, registry)
+        if oracle is not None:
+            self.inner.bind(self.view, registry, oracle)
+        else:
+            self.inner.bind(self.view, registry)
 
     def _remap_rows(self, rows: np.ndarray) -> np.ndarray:
         ids = rows[..., self.pos]
@@ -184,6 +187,7 @@ class VocabRemap(Bot):
         self._buf[envs, seats] = self._remap_rows(rows)
 
     def begin(self, env, seat, game):
+        self._translate_rows(np.array([env], dtype=np.int32), np.array([seat], dtype=np.int32))
         if self.proxies:
             from dataclasses import replace
             uf = unformed_for(self.real.data_version, self.voc["data_version"])

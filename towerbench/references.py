@@ -47,6 +47,46 @@ def _ver_key(ver: str) -> tuple[int, ...]:
     return tuple(nums)
 
 
+def _major_ver(ver: str) -> int | None:
+    key = _ver_key(ver)
+    return key[0] if key else None
+
+
+def validate_snapshot_decks(data: dict[str, Any], tables: str | Path) -> list[str]:
+    """Validate that every deck in ``data['decks']`` is supported by local ``crforge`` ``tables``.
+
+    Checks card names, Evolution/Hero forms, and tower troops against ``TableCatalog``.
+    Returns a list of error strings (empty when all decks are compatible, or when ``tables``
+    is a minimal version-only stub without spell table rows).
+    """
+    tdir = Path(tables)
+    probe = tdir / "spells_characters.json"
+    if not probe.exists():
+        return []
+    try:
+        raw = json.loads(probe.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    if not isinstance(raw, dict) or "id" not in raw or not isinstance(raw.get("rows"), dict):
+        return []
+
+    from .deck import Deck, TableCatalog
+
+    cat = TableCatalog(tdir)
+    if not cat.cards:
+        return []
+
+    errors: list[str] = []
+    for idx, d in enumerate(data.get("decks") or ()):
+        label = str(d.get("slug") or d.get("name") or f"deck[{idx}]")
+        try:
+            dk = Deck.from_dict(d, tables=cat)
+            dk.validate(cat, strict_forms=True)
+        except Exception as exc:
+            errors.append(f"{label}: {exc}")
+    return errors
+
+
 def default_cache_dir() -> Path:
     env = os.environ.get("TOWERBENCH_CACHE_DIR")
     if env:
@@ -259,7 +299,7 @@ def resolve_snapshot(
     if snapshot not in ("auto", "latest") and p.suffix == ".json" and p.exists():
         data = json.loads(p.read_text(encoding="utf-8"))
         return _finalize_resolution(data, "local_file", local_game_data, active_ver=None,
-                                    allow_mismatch=allow_mismatch)
+                                    allow_mismatch=allow_mismatch, tables=tables)
 
     cdir = cache_dir or default_cache_dir()
     index, idx_src = load_index(base_urls=base_urls, cache_dir=cdir, offline=offline, timeout_s=timeout_s)
@@ -275,17 +315,26 @@ def resolve_snapshot(
             target_ver = local_game_data
             target_rel = editions[target_ver]["latest_url"]
         elif local_game_data and editions:
-            # Bump-proof: pick min(local_game_data, latest published edition) -> highest edition <= local_game_data
+            # Bump-proof within the same major version: highest published edition <= local_game_data
+            # sharing the same major version. Cross-major jumps require --allow-mismatch.
             local_k = _ver_key(local_game_data)
+            local_maj = _major_ver(local_game_data)
             compat = [v for v in editions if _ver_key(v) <= local_k]
-            if compat:
-                target_ver = max(compat, key=_ver_key)
+            same_major = [v for v in compat if _major_ver(v) == local_maj]
+            if same_major:
+                target_ver = max(same_major, key=_ver_key)
                 target_rel = editions[target_ver]["latest_url"]
             elif allow_mismatch:
-                target_ver = min(editions, key=_ver_key)
+                target_ver = max(compat, key=_ver_key) if compat else min(editions, key=_ver_key)
                 target_rel = editions[target_ver]["latest_url"]
             else:
                 avail = ", ".join(sorted(editions.keys(), key=_ver_key)) or "(none)"
+                if compat:
+                    raise SnapshotVersionMismatchError(
+                        f"Local crforge game_data {local_game_data!r} has a different major version than all "
+                        f"published TowerBench editions (available: {avail}). Run `towerbench snapshots` or pass "
+                        f"`--allow-mismatch` to run uncalibrated."
+                    )
                 raise SnapshotVersionMismatchError(
                     f"Local crforge game_data {local_game_data!r} is older than all published TowerBench editions "
                     f"(available: {avail}). Run `towerbench snapshots` or pass `--allow-mismatch` to run uncalibrated."
@@ -342,7 +391,7 @@ def resolve_snapshot(
                 data = _merge_meta_pool(data, meta)
 
     return _finalize_resolution(data, src, local_game_data, active_ver=active_ver or None,
-                                allow_mismatch=allow_mismatch)
+                                allow_mismatch=allow_mismatch, tables=tables)
 
 
 def _finalize_resolution(
@@ -352,26 +401,57 @@ def _finalize_resolution(
     *,
     active_ver: str | None,
     allow_mismatch: bool,
+    tables: str | Path | None = None,
 ) -> ResolvedSnapshot:
     snap_ver = str(data.get("game_data", ""))
-    mismatch_warn: str | None = None
+    sid = data.get("snapshot_id")
+    mismatch_reasons: list[str] = []
     frozen_notice: str | None = None
+
     if local_game_data and snap_ver and local_game_data != snap_ver:
-        if _ver_key(snap_ver) < _ver_key(local_game_data):
-            # Bump-proof: published snapshot trails newer local crforge -> use min(crforge, snapshot) cleanly
+        same_major = _major_ver(snap_ver) == _major_ver(local_game_data)
+        if _ver_key(snap_ver) < _ver_key(local_game_data) and same_major:
+            # Bump-proof within same major version: published snapshot trails newer local crforge
             frozen_notice = (
                 f"Note: local crforge is {local_game_data}; using compatible TowerBench snapshot "
-                f"{data.get('snapshot_id')} ({snap_ver})."
+                f"{sid} ({snap_ver})."
             )
-        else:
-            # Snapshot is NEWER than local crforge -> may contain cards missing from local tables
+        elif _ver_key(snap_ver) < _ver_key(local_game_data):
             msg = (
-                f"Snapshot {data.get('snapshot_id')} ({snap_ver}) is newer than local crforge "
+                f"Snapshot {sid} ({snap_ver}) has a different major version than local crforge "
                 f"game_data ({local_game_data})."
             )
             if not allow_mismatch:
                 raise SnapshotVersionMismatchError(msg + " Pass --allow-mismatch to run uncalibrated.")
-            mismatch_warn = msg + " Calibrated Elo disabled due to version mismatch."
+            mismatch_reasons.append(msg)
+        else:
+            # Snapshot is NEWER than local crforge -> may contain cards missing from local tables
+            msg = (
+                f"Snapshot {sid} ({snap_ver}) is newer than local crforge "
+                f"game_data ({local_game_data})."
+            )
+            if not allow_mismatch:
+                raise SnapshotVersionMismatchError(msg + " Pass --allow-mismatch to run uncalibrated.")
+            mismatch_reasons.append(msg)
+
+    if tables is not None:
+        deck_errs = validate_snapshot_decks(data, tables)
+        if deck_errs:
+            preview = "; ".join(deck_errs[:4])
+            extra = f" (+{len(deck_errs) - 4} more)" if len(deck_errs) > 4 else ""
+            msg = (
+                f"Snapshot {sid} ({snap_ver}) contains decks unsupported by local crforge tables "
+                f"({local_game_data or tables}): {preview}{extra}."
+            )
+            if not allow_mismatch:
+                raise SnapshotVersionMismatchError(
+                    msg + " Run `towerbench snapshots` to pick a compatible edition or update crforge."
+                )
+            mismatch_reasons.append(msg)
+
+    mismatch_warn: str | None = None
+    if mismatch_reasons:
+        mismatch_warn = " ".join(mismatch_reasons) + " Calibrated Elo disabled due to version mismatch."
 
     if frozen_notice is None and data.get("status") == "frozen":
         tail = f" (active leaderboard is now {active_ver})" if active_ver and active_ver != snap_ver else ""

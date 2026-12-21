@@ -19,7 +19,7 @@ from . import runner
 from .bots import Bot, make
 from .bots.refs import build_reference_roster_entry
 from .deck import Deck
-from .diagnostics import TestResult, run_diagnostics
+from .diagnostics import TestResult, build_diagnostic_analytics, format_diagnostic_report, run_diagnostics
 from .plotting import save_eval_plots
 from .schedule import GameSpec
 
@@ -112,10 +112,15 @@ def _aggregate_runtime_stats(records: list[dict[str, Any]], candidate_id: str) -
     p95_nw: list[float] = []
     max_nw: list[float] = []
     illegal = 0
+    run_refusals = 0
+    ability_run_refusals = 0
     decisions = 0
     errors = 0
     hangs = 0
     faults = 0
+    stalled_games = 0
+    max_stall_streak = 0
+    earliest_stall_tick: int | None = None
     ability_windows = 0
     ability_plays = 0
     card_plays = 0
@@ -133,9 +138,19 @@ def _aggregate_runtime_stats(records: list[dict[str, Any]], candidate_id: str) -
         seat = 0 if seats[0] == candidate_id else 1
         games_n += 1
         illegal += int(rec["illegal"][seat])
+        run_refusals += int(rec.get("run_refusals", [0, 0])[seat])
+        ability_run_refusals += int(rec.get("ability_run_refusals", [0, 0])[seat])
         decisions += int(rec["decisions"][seat])
         errors += int(rec["bot_errors"][seat])
         hangs += int(rec["hangs"][seat])
+        if rec.get("stalled", [False, False])[seat]:
+            stalled_games += 1
+            st_tick = rec.get("stall_start_tick", [None, None])[seat]
+            if st_tick is not None and (earliest_stall_tick is None or int(st_tick) < earliest_stall_tick):
+                earliest_stall_tick = int(st_tick)
+        streak = int(rec.get("max_capped_wait_streak", [0, 0])[seat])
+        if streak > max_stall_streak:
+            max_stall_streak = streak
         if rec.get("fault") is not None:
             faults += 1
         ability_windows += int(rec.get("ability_windows", [0, 0])[seat])
@@ -170,9 +185,14 @@ def _aggregate_runtime_stats(records: list[dict[str, Any]], candidate_id: str) -
         "non_wait_max_ms": round(float(max(max_nw)), 2) if max_nw else None,
         "illegal_actions": illegal,
         "illegal_rate": round(illegal / max(decisions, 1), 6),
+        "run_refusals": run_refusals,
+        "ability_run_refusals": ability_run_refusals,
         "bot_errors": errors,
         "hangs": hangs,
         "faults": faults,
+        "stalled_games": stalled_games,
+        "max_capped_wait_streak": max_stall_streak,
+        "earliest_stall_tick": earliest_stall_tick,
         "decisions": decisions,
         "card_plays": card_plays,
         "plays_per_game": round(card_plays / games_n, 2) if games_n > 0 else None,
@@ -215,6 +235,26 @@ class EvalResult:
         rt = self.data.get("runtime", {})
         return int(rt.get("bot_errors", 0)) == 0 and int(rt.get("hangs", 0)) == 0 and int(rt.get("illegal_actions", 0)) == 0
 
+    @property
+    def has_adapter_issues(self) -> bool:
+        diag = self.data.get("diagnostics") or {}
+        if "has_issues" in diag:
+            return bool(diag["has_issues"])
+        rt = self.data.get("runtime", {})
+        return (
+            int(rt.get("bot_errors", 0)) > 0
+            or int(rt.get("hangs", 0)) > 0
+            or int(rt.get("illegal_actions", 0)) > 0
+            or int(rt.get("stalled_games", 0)) > 0
+        )
+
+    def format_diagnostic_report(self) -> str:
+        """Return a self-contained, copy-paste-ready diagnostic log block."""
+        diag = self.data.get("diagnostics")
+        if not diag:
+            return ""
+        return format_diagnostic_report(diag)
+
     def summary(self) -> dict[str, Any]:
         return dict(self.data)
 
@@ -255,7 +295,7 @@ class EvalResult:
         self.plots = save_eval_plots(self.data, out_dir)
         return self.plots
 
-    def format_text(self) -> str:
+    def format_text(self, *, verbose: bool = False) -> str:
         d = self.data
         lvl = d.get("card_level", R.CARD_LEVEL)
         lines = [
@@ -283,6 +323,17 @@ class EvalResult:
         p50 = f"{rt['latency_p50_ms']:.1f} ms" if rt.get("latency_p50_ms") is not None else "n/a"
         nw = f"{rt['non_wait_p50_ms']:.1f} ms" if rt.get("non_wait_p50_ms") is not None else "n/a"
         lines.append(f"  Latency (p50):    {p50} overall | {nw} non-WAIT | {rt.get('hangs', 0)} hangs (>{R.HANG_WATCHDOG_S:.1f}s)")
+        adapter_warns: list[str] = []
+        if int(rt.get("bot_errors", 0)) > 0:
+            adapter_warns.append(f"{rt['bot_errors']} bot error(s)")
+        if int(rt.get("illegal_actions", 0)) > 0:
+            adapter_warns.append(f"{rt['illegal_actions']} illegal action(s)")
+        if int(rt.get("stalled_games", 0)) > 0:
+            tk = rt.get("earliest_stall_tick")
+            tk_s = f", earliest tick {tk}" if tk is not None else ""
+            adapter_warns.append(f"{rt['stalled_games']}/{d.get('total_games', d['total_clean_games'])} game(s) stalled at 10 elixir{tk_s}")
+        if adapter_warns:
+            lines.append(f"  Adapter health:   WARNING — {'; '.join(adapter_warns)} (Elo may understate model; run `towerbench test`)")
         lines.append("")
         for opp, st in (d.get("per_opponent") or {}).items():
             wr = 100.0 * st["win_rate"] if st.get("win_rate") is not None else 0.0
@@ -293,6 +344,9 @@ class EvalResult:
             non_sat = [o for o in d["per_opponent"] if o not in sat]
             hint = f" (try --opponents {','.join(non_sat)} or a larger --budget for a tighter CI)" if non_sat else ""
             lines.append(f"\n  Note: {len(sat)}/{len(d['per_opponent'])} opponents saturated at 0%/100%{hint}.")
+        if d.get("diagnostics") and (verbose or self.has_adapter_issues):
+            lines.append("")
+            lines.append(self.format_diagnostic_report())
         return "\n".join(lines)
 
 
@@ -563,6 +617,13 @@ class Evaluator:
             if r["id"] in self.opponent_ids
         }
         compact_outcomes = LF._extract_cand_games(records, "__cand__")
+        diag = build_diagnostic_analytics(
+            records,
+            "__cand__",
+            bot_name=bot_name,
+            bot_meta=(run_out.get("bots") or {}).get("__cand__"),
+            card_level=R.CARD_LEVEL,
+        )
 
         summary_data: dict[str, Any] = {
             "unofficial_elo_estimate": True,
@@ -582,6 +643,7 @@ class Evaluator:
             "mode_detail": mode_detail,
             "deck": self.user_deck.to_crforge_json() if self.user_deck is not None else None,
             "runtime": runtime,
+            "diagnostics": diag,
             "outcomes": compact_outcomes,
             **fit,
         }
@@ -593,6 +655,7 @@ class Evaluator:
             res.failure_replays = _save_failure_replays(records, "__cand__", odir, self.save_failures)
             summary_data["failure_replays"] = res.failure_replays
             res.save_json(odir / "summary.json")
+            (odir / "diagnostics.txt").write_text(res.format_diagnostic_report() + "\n", encoding="utf-8")
             if plots:
                 res.save_plots(odir)
         return res
@@ -779,6 +842,14 @@ def head_to_head(
     rt = _aggregate_runtime_stats(recs, "__cand__")
     checks_ok = rt["bot_errors"] == 0 and rt["hangs"] == 0 and rt["illegal_actions"] == 0
     stats = LF.head_to_head_stats(recs, "__cand__", "__base__", min_delta_elo=min_delta_elo, alpha=alpha)
+    cand_label = candidate if isinstance(candidate, str) else getattr(candidate, "__name__", type(candidate).__name__)
+    diag = build_diagnostic_analytics(
+        recs,
+        "__cand__",
+        bot_name=cand_label,
+        bot_meta=(res.get("bots") or {}).get("__cand__"),
+        card_level=card_level,
+    )
     return CompareResult(data={
         "kind": "head_to_head",
         "seed": seed,
@@ -786,6 +857,7 @@ def head_to_head(
         "tower_level": card_level,
         "checks_passed": checks_ok,
         "runtime": rt,
+        "diagnostics": diag,
         **stats,
     })
 

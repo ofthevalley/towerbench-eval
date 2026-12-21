@@ -25,7 +25,7 @@ pip install git+https://github.com/ofthevalley/towerbench-eval.git
 
 ### 1. Wrap a policy
 
-Stateless policies can wrap any `(obs, mask) -> action` callable directly (for stateful `tb.SingleGameBot`, GPU-batched `tb.Bot`, or `tb.PublicLookahead`, see [`docs/guide.md`](docs/guide.md#bot-interfaces)):
+Stateless policies can wrap any `(obs, mask) -> action` callable directly (for stateful `tb.SingleGameBot`, GPU-batched `tb.Bot`, `tb.PublicLookahead`, or adapting models trained outside `crforge` with `tb.parse_obs` / `tb.snap_action` / `view.static_tables()` / `needs_fields = True`, see [`docs/guide.md`](docs/guide.md#adapting-non-crforge-models)):
 
 ```python
 # my_bot.py
@@ -41,8 +41,9 @@ def make():
 Pass your bot as `module:function` (e.g., `my_bot:make`) to run fast seat-swapped sanity checks before training or evaluating:
 
 ```bash
-towerbench test --bot my_bot:make                      # Generalist check
+towerbench test --bot my_bot:make                       # Generalist check
 towerbench test --bot my_bot:make --deck ./my_deck.json # Specialist deck check
+towerbench test --bot my_bot:make --diagnostics         # Print full copy-paste adapter diagnostic report
 ```
 
 ```text
@@ -58,7 +59,7 @@ TowerBench Test — my_bot:make (crforge 17.456.261213 | Level 11)
 Result: PASS
 ```
 
-Exit code is `0` on pass and `1` on hard failure (`--strict` also fails on warnings).
+Exit code is `0` on pass and `1` on hard failure (`--strict` also fails on warnings). If any warning or failure occurs — or when `--diagnostics` (`-v`) is passed to `towerbench test` or `towerbench eval` — TowerBench prints a copy-pasteable **Adapter Diagnostic Report** (refusal codes with card/tile samples, per-seat coordinate stats, 10-elixir stall snapshots, exceptions, and compatibility hints) to help pinpoint model/interface mismatches.
 
 ### 3. Run a local evaluation (`towerbench eval`)
 
@@ -84,7 +85,7 @@ Mode: Generalist (20 meta decks) | Level 11 (cards & towers) | Games: 180 paired
   vs crrl-ppo-724m-v1                     34.0 / 60   ( 56.7%)
   vs royalefish-general-12m-v424k-r2      51.0 / 60   ( 85.0%)
 
-Saved ./tb_report/summary.json, ./tb_report/report.html, ./tb_report/report.pdf, 5 JSONL replays in ./tb_report/replays/
+Saved ./tb_report/summary.json, ./tb_report/diagnostics.txt, ./tb_report/report.html, ./tb_report/report.pdf, 5 JSONL replays in ./tb_report/replays/
 ```
 
 All local reports, charts, and JSON outputs are tagged **`Unofficial ELO Estimate`**. With `--plots`, the toolkit writes a self-contained `report.html` dashboard, print-ready `report.pdf`, and PNG charts.
@@ -122,7 +123,7 @@ For paired checkpoint comparisons (`compare()`, `head_to_head()`), `--json` pipe
 ## Documentation
 
 - **[Environment & Evaluation Spec (`docs/spec.md`)](docs/spec.md)** — `crforge` simulation constants, observation/action schema, hardware & timing policy, and adapter rules
-- **[SDK, Decks & Research Loops (`docs/guide.md`)](docs/guide.md)** — stateful/batched bot interfaces, W&B/TensorBoard metrics, `compare()` / `head_to_head()`, `--deck` formats, custom opponents, and `VocabRemap`
+- **[SDK, Decks & Research Loops (`docs/guide.md`)](docs/guide.md)** — stateful/batched bot interfaces, adapting non-`crforge` models (`parse_obs`, `snap_action`, `static_tables`, `needs_fields`, `--diagnostics`), W&B/TensorBoard metrics, `compare()` / `head_to_head()`, `--deck` formats, custom opponents, and `VocabRemap`
 - **[Snapshots & Version Compatibility (`docs/snapshots.md`)](docs/snapshots.md)** — `--snapshot auto`, pinned & frozen editions, and `--offline` mode
 - **[Statistical Methodology](https://ofthevalley.cc/blog/towerbench-eval/)** ([PDF](https://ofthevalley.cc/assets/papers/towerbench-eval.pdf)) — Bradley-Terry rating model and adaptive match scheduling
 

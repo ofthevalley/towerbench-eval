@@ -19,12 +19,35 @@ interface, not a sandbox: a bot runs in the runner's process, so the code of eve
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Iterable
 
 import numpy as np
 
+from .adapter import ENEMY_ABILITY_PUBLIC_READS, StaticTables, load_static_tables
+
 STATIC = ("schema", "vocabulary", "vocabulary_size", "data_version", "content_sha", "vocabulary_hash",
           "buff_names", "max_elixir", "mask_version", "id_version", "count")
+
+_USER_ALLOWED_HIDDEN = frozenset(ENEMY_ABILITY_PUBLIC_READS)
+
+
+def validate_user_hidden_reads(reads: Iterable[str]) -> tuple[str, ...]:
+    """Validate hidden-tagged fields declared directly on a user bot.
+
+    Only TowerBench's public-equivalent enemy champion ability fields
+    (:data:`ENEMY_ABILITY_PUBLIC_READS`) are permitted on user bots; requesting any genuinely
+    hidden field (such as ``enemy.hand.true`` or ``enemy.elixir.true``) raises
+    :class:`PermissionError`.
+    """
+    out = tuple(str(r) for r in (reads or ()))
+    bad = [r for r in out if r not in _USER_ALLOWED_HIDDEN]
+    if bad:
+        raise PermissionError(
+            f"hidden fields not permitted for fair-play user bots: {bad}. "
+            f"Only public-equivalent enemy ability fields are allowed: {list(ENEMY_ABILITY_PUBLIC_READS)}"
+        )
+    return out
 
 
 def _readonly(a: np.ndarray) -> np.ndarray:
@@ -34,14 +57,18 @@ def _readonly(a: np.ndarray) -> np.ndarray:
 
 
 class BotView:
-    def __init__(self, vector, fields: bool = False):
+    def __init__(self, vector, fields: bool = False, tables_dir: str | Path | None = None):
         for k in STATIC:
             setattr(self, k, getattr(vector, k, None))
         self.vocabulary = list(self.vocabulary or [])
         self.buff_names = list(self.buff_names or [])
         self.metadata = json.loads(json.dumps(getattr(vector, "metadata", {}) or {}))
         self._ids = {name: i for i, name in enumerate(self.vocabulary)}
-        self._level = int(self.metadata.get("config", {}).get("level", 0)) or None
+        cfg = self.metadata.get("config", {})
+        self._level = int(cfg.get("level", 0)) or None
+        self.card_level: int | None = self._level
+        self.tower_level: int | None = int(cfg.get("tower_level", 0)) or self._level
+        self.tables_dir: Path | None = Path(tables_dir) if tables_dir is not None else None
         tables = hasattr(vector, "card_types")  # a stand-in vector may have no tables
         self._card_types = dict(vector.card_types()) if tables else {}
         self._spell_facts = dict(vector.spell_facts()) if tables else {}
@@ -57,6 +84,10 @@ class BotView:
     def _clear(self) -> None:
         self._obs[:] = 0
         self._masks[:] = 0
+
+    def _clear_row(self, env: int, seat: int) -> None:
+        self._obs[env, seat] = 0
+        self._masks[env, seat] = 0
 
     def _fill(self, observations: np.ndarray, masks: np.ndarray, envs, seats) -> None:
         self._obs[envs, seats] = observations[envs, seats]
@@ -82,6 +113,12 @@ class BotView:
     def unit_facts(self, level: int | None = None) -> dict:
         return self._at_level(self._unit_facts, level)
 
+    def static_tables(self) -> StaticTables | None:
+        """Cached read-only :class:`towerbench.adapter.StaticTables` for this match's game data."""
+        if self.tables_dir is None or not self.tables_dir.exists():
+            return None
+        return load_static_tables(str(self.tables_dir.resolve()))
+
     def __getattr__(self, name: str):
         raise AttributeError(f"a bot's view has no {name!r}: a bot gets its seats' observations and masks and the "
                              "static tables, never the battle (spec_v0 §4.4)")
@@ -95,6 +132,24 @@ class PublicRegistry:
         self._registry = registry
         self.allowed = tuple(allowed)
         self.version = getattr(registry, "version", None)
+
+    def _fields_dict(self) -> dict:
+        return getattr(self._registry, "fields", {}) or {}
+
+    def public_fields(self) -> list[str]:
+        """List all ``public``-tagged field names in the registry."""
+        return sorted(n for n, f in self._fields_dict().items() if getattr(f, "tag", None) == "public")
+
+    def seat_fields(self) -> list[str]:
+        """List all ``seat``-tagged field names in the registry."""
+        return sorted(n for n, f in self._fields_dict().items() if getattr(f, "tag", None) == "seat")
+
+    def allowed_fields(self) -> list[str]:
+        """List every field name this bot is permitted to read via :meth:`view`."""
+        return sorted(
+            n for n, f in self._fields_dict().items()
+            if getattr(f, "tag", None) != "hidden" or n in self.allowed
+        )
 
     def field(self, name: str):
         f = self._registry.field(name)

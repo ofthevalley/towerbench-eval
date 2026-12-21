@@ -43,7 +43,21 @@ import numpy as np
 from . import rules as R
 from .bots import Game, make
 from .schedule import Decks, GameSpec
-from .view import BotView, PublicRegistry
+from .view import BotView, PublicRegistry, validate_user_hidden_reads
+
+STALL_ELIXIR_RAW = 98000       # >= 9.8 elixir (in ten-thousandths)
+STALL_STREAK_THRESHOLD = 40    # 40 consecutive 250 ms decisions = 10 s stalled at cap after first play
+
+# crforge FieldExport enum maps for H_LAST_RUN_REFUSAL and H_LAST_ABILITY_RUN_REFUSAL (distinct from H_LAST_REFUSAL)
+RUN_REFUSAL_NAMES: dict[int, str] = {
+    0: "none", 4: "over", 8: "king_dead", 9: "not_in_hand",
+    13: "not_enough_elixir", 22: "start_cooldown", 1000: "not_placed",
+}
+ABILITY_RUN_REFUSAL_NAMES: dict[int, str] = {
+    0: "none", 8: "not_champion", 10: "clone", 1004: "king_gone", 1005: "cooldown",
+    1006: "no_champion", 1009: "pending", 1011: "frozen", 1013: "disabled",
+    1014: "no_charges", 1050: "elixir",
+}
 
 
 def ladder_config(level: int | None = None, tower_level: int | None = None):
@@ -220,7 +234,27 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
         return res
     entries = {b["id"]: b for b in roster["bots"]}
     needed = sorted({b for g in todo for b in g.seats})
-    fields = any(entries[b].get("needs_fields", False) for b in needed)
+    bots, views, oracles = {}, {}, {}
+    bot_needs_fields: dict[str, bool] = {}
+    bot_needs_oracle: dict[str, bool] = {}
+    bot_hidden_reads: dict[str, tuple[str, ...]] = {}
+    bot_init_times: dict[str, float] = {}
+    for b in needed:
+        t0 = time.time()
+        if "bot" in entries[b] and entries[b]["bot"] is not None:
+            bots[b] = make(entries[b]["bot"])
+        else:
+            bots[b] = make(entries[b]["factory"], entries[b].get("args"))
+        bot_init_times[b] = time.time() - t0
+        bot_needs_fields[b] = bool(entries[b].get("needs_fields") or getattr(bots[b], "needs_fields", False))
+        bot_needs_oracle[b] = bool(entries[b].get("needs_oracle") or getattr(bots[b], "needs_oracle", False))
+        if "hidden_reads" in entries[b]:
+            bot_hidden_reads[b] = tuple(entries[b]["hidden_reads"])
+        elif getattr(bots[b], "hidden_reads", ()):
+            bot_hidden_reads[b] = validate_user_hidden_reads(getattr(bots[b], "hidden_reads", ()))
+        else:
+            bot_hidden_reads[b] = ()
+    fields = any(bot_needs_fields.values())
     n = min(envs, len(todo))
     v = make_vector(n, install, tables, fields, jvm_args, expected_data_version=expected_data_version, level=level)
     registry = None
@@ -228,31 +262,27 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
         from crforge_env.fields import Registry
 
         registry = Registry.from_metadata(v.metadata["fields"])
-    bots, views, oracles = {}, {}, {}
     for b in needed:
         t0 = time.time()
-        if "bot" in entries[b] and entries[b]["bot"] is not None:
-            bots[b] = make(entries[b]["bot"])
-        else:
-            bots[b] = make(entries[b]["factory"], entries[b].get("args"))
         if entries[b].get("vocabulary") and entries[b]["vocabulary"] != v.data_version:
             from .vocab import VocabRemap
 
             bots[b] = VocabRemap(bots[b], entries[b]["vocabulary"])
-        view = BotView(v, fields=bool(entries[b].get("needs_fields")))
+        view = BotView(v, fields=bot_needs_fields[b], tables_dir=tables)
         views[b] = view
-        reg = None if registry is None or not entries[b].get("needs_fields") else \
-            PublicRegistry(registry, entries[b].get("hidden_reads", ()))
-        if entries[b].get("needs_oracle"):
+        reg = None if registry is None or not bot_needs_fields[b] else \
+            PublicRegistry(registry, bot_hidden_reads[b])
+        if bot_needs_oracle[b]:
             from .lookahead import PublicLookahead
 
-            oracle = PublicLookahead(v, reseed=int(entries[b].get("oracle_reseed", 20261217)))
+            reseed = int(entries[b].get("oracle_reseed", getattr(bots[b], "oracle_reseed", 20261217)))
+            oracle = PublicLookahead(v, reseed=reseed)
             oracle._set_allowed(())
             oracles[b] = oracle
             bots[b].bind(view, reg, oracle)
         else:
             bots[b].bind(view, reg)
-        log.write(f"[runner] bot {b} ready in {time.time() - t0:.1f} s\n")
+        log.write(f"[runner] bot {b} ready in {bot_init_times[b] + (time.time() - t0):.1f} s\n")
     batch = {}
     for b in needed:
         mb = entries[b].get("max_batch", getattr(bots[b], "max_batch", None))
@@ -267,6 +297,35 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
     info = s.info
     pin = pins(v)
     first_ability = getattr(s, "ability", lambda k: 1 + 4 * 18 * 32 + k)(0) if hasattr(s, "ability") else 1 + 4 * 18 * 32
+    header_map = getattr(s, "header", None) or {}
+    obs_width = v.observations.shape[-1]
+
+    def _hdr_idx(name: str) -> int | None:
+        idxs = header_map.get(name)
+        if idxs and int(idxs[0]) < obs_width:
+            return int(idxs[0])
+        return None
+
+    h_elixir = _hdr_idx("elixir")
+    h_pending_count = _hdr_idx("pending_count")
+    h_last_refusal = _hdr_idx("last_refusal")
+    h_last_run_refusal = _hdr_idx("last_run_refusal")
+    h_last_ab_run_refusal = _hdr_idx("last_ability_run_refusal")
+    h_ent_count = _hdr_idx("entity_count")
+    h_ent_overflow = _hdr_idx("entity_overflow")
+    h_hand_card = tuple(int(x) for x in (header_map.get("hand_card") or ()) if int(x) < obs_width)
+    h_own_towers = tuple(_hdr_idx(k) for k in ("own_king_hp", "own_left_hp", "own_right_hp"))
+    h_enemy_towers = tuple(_hdr_idx(k) for k in ("enemy_king_hp", "enemy_left_hp", "enemy_right_hp"))
+    refusal_names = dict(getattr(s, "refusals", None) or {})
+    meta_enums = ((getattr(v, "metadata", None) or {}).get("fields") or {}).get("enums") or {}
+    run_refusal_names = {int(k): str(val) for k, val in (meta_enums.get("run_refusal") or {}).items()} or dict(RUN_REFUSAL_NAMES)
+    ab_run_refusal_names = {int(k): str(val) for k, val in (meta_enums.get("ability_refusal") or {}).items()} or dict(ABILITY_RUN_REFUSAL_NAMES)
+    vocab_names = list(getattr(v, "vocabulary", None) or ())
+    cols_n = int(getattr(s, "cols", 18))
+    rows_n = int(getattr(s, "rows", 32))
+    cfg_meta = (getattr(v, "metadata", None) or {}).get("config", {})
+    eff_card_level = int(cfg_meta.get("level", R.CARD_LEVEL if level is None else int(level)))
+    eff_tower_level = int(cfg_meta.get("tower_level", eff_card_level))
     played = 0
     collected: list[dict] = []
     t_start = time.time()
@@ -307,9 +366,23 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
                             tuple(decks[seat]), tuple(slots[seat]),
                             towers[seat], towers[1 - seat],
                             seat_rng(g.seed, seat, g.seats[seat]),
+                            card_level=eff_card_level,
+                            tower_level=eff_tower_level,
                         ),
                     )
                 recs.append({"actions": [[], []], "hashes": [], "illegal": [0, 0],
+                             "run_refusals": [0, 0], "ability_run_refusals": [0, 0],
+                             "refusal_counts": [{}, {}], "refusal_samples": [[], []],
+                             "run_refusal_counts": [{}, {}], "run_refusal_samples": [[], []],
+                             "ability_run_refusal_counts": [{}, {}],
+                             "slot_plays": [[0, 0, 0, 0], [0, 0, 0, 0]],
+                             "tile_stats": [{"n": 0, "sum_col": 0, "sum_row": 0, "own_half": 0, "left_half": 0},
+                                            {"n": 0, "sum_col": 0, "sum_row": 0, "own_half": 0, "left_half": 0}],
+                             "first_play_tick": [None, None],
+                             "last_played_card": [None, None],
+                             "capped_wait_decisions": [0, 0], "capped_wait_streak": [0, 0],
+                             "max_capped_wait_streak": [0, 0], "cur_streak_start": [None, None],
+                             "stall_start_tick": [None, None], "stall_event": [None, None],
                              "bot_errors": [0, 0], "error_msgs": [], "t0": time.time(),
                              "late": [0, 0], "ms": [[], []], "non_wait_ms": [[], []],
                              "card_plays": [0, 0], "ability_windows": [0, 0], "ability_plays": [0, 0],
@@ -412,20 +485,117 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
                                 recs[ee]["late"][ss] += 1
                                 a[k] = s.wait
                         acts[e, st] = a
+                step_meta: dict[tuple[int, int], tuple[int, str | None, int | None, int | None, int | None]] = {}
                 for i in live:
                     for seat in (0, 1):
+                        if h_last_run_refusal is not None:
+                            rr = int(v.observations[i, seat, h_last_run_refusal])
+                            if rr != 0:
+                                recs[i]["run_refusals"][seat] += 1
+                                rr_name = run_refusal_names.get(rr, f"code_{rr}")
+                                rc = recs[i]["run_refusal_counts"][seat]
+                                rc[rr_name] = rc.get(rr_name, 0) + 1
+                                if len(recs[i]["run_refusal_samples"][seat]) < 3:
+                                    recs[i]["run_refusal_samples"][seat].append({
+                                        "tick": int(ticks[i]), "code": rr_name,
+                                        "last_card": recs[i]["last_played_card"][seat],
+                                    })
+                        if h_last_ab_run_refusal is not None:
+                            arr = int(v.observations[i, seat, h_last_ab_run_refusal])
+                            if arr != 0:
+                                recs[i]["ability_run_refusals"][seat] += 1
+                                arr_name = ab_run_refusal_names.get(arr, f"code_{arr}")
+                                arc = recs[i]["ability_run_refusal_counts"][seat]
+                                arc[arr_name] = arc.get(arr_name, 0) + 1
                         act_val = int(acts[i, seat])
                         if act_val != s.wait:
                             recs[i]["actions"][seat].append([int(ticks[i]), act_val])
+                            if recs[i]["first_play_tick"][seat] is None:
+                                recs[i]["first_play_tick"][seat] = int(ticks[i])
+                            slot_i: int | None = None
+                            col_i: int | None = None
+                            row_i: int | None = None
+                            card_n: str | None = None
                             if act_val >= first_ability:
                                 recs[i]["ability_plays"][seat] += 1
+                                slot_i = act_val - first_ability
                             else:
                                 recs[i]["card_plays"][seat] += 1
+                                if 0 < act_val < first_ability:
+                                    slot_i, rem_t = divmod(act_val - 1, cols_n * rows_n)
+                                    row_i, col_i = divmod(rem_t, cols_n)
+                                    if 0 <= slot_i < 4:
+                                        recs[i]["slot_plays"][seat][slot_i] += 1
+                                        if slot_i < len(h_hand_card):
+                                            cid = int(v.observations[i, seat, h_hand_card[slot_i]])
+                                            if 0 <= cid < len(vocab_names):
+                                                card_n = vocab_names[cid]
+                                                recs[i]["last_played_card"][seat] = card_n
+                                    ts = recs[i]["tile_stats"][seat]
+                                    ts["n"] += 1
+                                    ts["sum_col"] += col_i
+                                    ts["sum_row"] += row_i
+                                    if row_i < (rows_n // 2):
+                                        ts["own_half"] += 1
+                                    if col_i < (cols_n // 2):
+                                        ts["left_half"] += 1
+                            step_meta[(i, seat)] = (act_val, card_n, slot_i, col_i, row_i)
+                            recs[i]["capped_wait_streak"][seat] = 0
+                            recs[i]["cur_streak_start"][seat] = None
+                        elif h_elixir is not None:
+                            has_played = (recs[i]["card_plays"][seat] + recs[i]["ability_plays"][seat]) > 0
+                            elixir_val = int(v.observations[i, seat, h_elixir])
+                            pend_val = int(v.observations[i, seat, h_pending_count]) if h_pending_count is not None else 0
+                            mask_end = min(first_ability, v.masks.shape[-1])
+                            can_play_card = mask_end > 1 and bool(np.any(v.masks[i, seat, 1:mask_end] != 0))
+                            if has_played and elixir_val >= STALL_ELIXIR_RAW and pend_val == 0 and can_play_card:
+                                streak = recs[i]["capped_wait_streak"][seat] + 1
+                                recs[i]["capped_wait_streak"][seat] = streak
+                                recs[i]["capped_wait_decisions"][seat] += 1
+                                if streak == 1:
+                                    recs[i]["cur_streak_start"][seat] = int(ticks[i])
+                                if streak > recs[i]["max_capped_wait_streak"][seat]:
+                                    recs[i]["max_capped_wait_streak"][seat] = streak
+                                if streak == STALL_STREAK_THRESHOLD and recs[i]["stall_start_tick"][seat] is None:
+                                    recs[i]["stall_start_tick"][seat] = recs[i]["cur_streak_start"][seat]
+                                    obs_row = v.observations[i, seat]
+                                    recs[i]["stall_event"][seat] = {
+                                        "start_tick": recs[i]["cur_streak_start"][seat],
+                                        "detect_tick": int(ticks[i]),
+                                        "elixir": round(elixir_val / 10000.0, 2),
+                                        "legal_tiles": int(np.count_nonzero(v.masks[i, seat, 1:mask_end])),
+                                        "entity_count": int(obs_row[h_ent_count]) if h_ent_count is not None else None,
+                                        "entity_overflow": int(obs_row[h_ent_overflow]) if h_ent_overflow is not None else None,
+                                        "own_towers_hp": [int(obs_row[k]) for k in h_own_towers if k is not None],
+                                        "enemy_towers_hp": [int(obs_row[k]) for k in h_enemy_towers if k is not None],
+                                        "last_played_card": recs[i]["last_played_card"][seat],
+                                        "prior_illegal": int(recs[i]["illegal"][seat]),
+                                        "prior_run_refusals": int(recs[i]["run_refusals"][seat]),
+                                        "prior_errors": int(recs[i]["bot_errors"][seat]),
+                                    }
+                            else:
+                                recs[i]["capped_wait_streak"][seat] = 0
+                                recs[i]["cur_streak_start"][seat] = None
                 v.step(acts)
                 steps += 1
                 for i in live:
                     for seat in (0, 1):
-                        recs[i]["illegal"][seat] += int(v.infos[i, info[f"illegal_{seat}"]])
+                        ill = int(v.infos[i, info[f"illegal_{seat}"]])
+                        if ill:
+                            recs[i]["illegal"][seat] += ill
+                            ref_name = "ILLEGAL"
+                            if not v.dones[i] and h_last_refusal is not None:
+                                code = int(v.observations[i, seat, h_last_refusal])
+                                if code != 0:
+                                    ref_name = refusal_names.get(code, f"code_{code}")
+                            rc = recs[i]["refusal_counts"][seat]
+                            rc[ref_name] = rc.get(ref_name, 0) + 1
+                            if len(recs[i]["refusal_samples"][seat]) < 3:
+                                act_v, card_n, slot_i, col_i, row_i = step_meta.get((i, seat), (int(acts[i, seat]), None, None, None, None))
+                                recs[i]["refusal_samples"][seat].append({
+                                    "tick": int(ticks[i]), "code": ref_name, "action": act_v,
+                                    "slot": slot_i, "card": card_n, "col": col_i, "row": row_i,
+                                })
                     hung_out = recs[i]["hang_fault"] is not None
                     if not v.dones[i] and steps < R.MAX_DECISIONS and not hung_out:
                         continue
@@ -457,6 +627,22 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
                         "truncated": bool(row[info["truncated"]]) or not v.dones[i] or hung_out,
                         "fault": fault_rec,
                         "illegal": r["illegal"], "bot_errors": r["bot_errors"], "error_msgs": r["error_msgs"],
+                        "refusal_counts": r["refusal_counts"],
+                        "refusal_samples": r["refusal_samples"],
+                        "run_refusals": r["run_refusals"],
+                        "run_refusal_counts": r["run_refusal_counts"],
+                        "run_refusal_samples": r["run_refusal_samples"],
+                        "ability_run_refusals": r["ability_run_refusals"],
+                        "ability_run_refusal_counts": r["ability_run_refusal_counts"],
+                        "slot_plays": r["slot_plays"],
+                        "tile_stats": r["tile_stats"],
+                        "first_play_tick": r["first_play_tick"],
+                        "capped_wait_decisions": r["capped_wait_decisions"],
+                        "max_capped_wait_streak": r["max_capped_wait_streak"],
+                        "capped_wait_tail": r["capped_wait_streak"],
+                        "stall_start_tick": r["stall_start_tick"],
+                        "stall_event": r["stall_event"],
+                        "stalled": [st >= STALL_STREAK_THRESHOLD for st in r["max_capped_wait_streak"]],
                         "bot_stats": [bots[g.seats[seat]].game_stats(i, seat) for seat in (0, 1)],
                         "deadline_ms": deadline_ms,
                         "hang_watchdog_s": hang_watchdog_s,
@@ -481,6 +667,7 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
                         collected.append(record)
                     for seat in (0, 1):
                         bots[g.seats[seat]].end(i, seat)
+                        views[g.seats[seat]]._clear_row(i, seat)
                     played += 1
             el = time.time() - t_start
             if tty:
@@ -502,8 +689,19 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
         if out_ctx is not None:
             out_ctx.close()
         v.close()
+    bot_descs = {}
+    for b in bots:
+        desc = dict(bots[b].describe() or {})
+        desc.setdefault("bot_class", type(bots[b]).__name__)
+        desc.setdefault("needs_fields", bot_needs_fields[b])
+        if bot_hidden_reads[b]:
+            desc.setdefault("hidden_reads", list(bot_hidden_reads[b]))
+        desc.setdefault("needs_oracle", bot_needs_oracle[b])
+        if batch[b] is not None:
+            desc.setdefault("max_batch", batch[b])
+        bot_descs[b] = desc
     res = {"played": played, "seconds": time.time() - t_start, "hardware": hw,
-           "bots": {b: bots[b].describe() for b in bots}}
+           "bots": bot_descs}
     if return_records:
         res["records"] = collected
     return res

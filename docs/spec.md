@@ -48,5 +48,7 @@ TowerBench makes an opinionated choice to enforce **human-equivalent fair play**
 
 - **Translation adapters:** Bots trained for other simulators or earlier game-data versions run through an adapter that translates observations and actions.
   - Feature computation derived strictly from visible public game state (no hidden opponent hand, elixir, or battle RNG) is permitted as long as it is not egregious.
+  - Bots needing `crforge`'s named field export (`own.plays.*`, `entity.visible`, and the four public-equivalent enemy champion ability fields `tb.ENEMY_ABILITY_PUBLIC_READS`) may set `needs_fields = True` on their `Bot` subclass; genuinely hidden fields remain blocked by `PublicRegistry`.
+  - Static game-data tables (`view.static_tables()`), coordinate helpers, Mask Rule 2 tile snapping (`tb.snap_action`), and safe Schema 4 parsing (`tb.parse_obs`) are provided in `towerbench` for external adapters (see [`docs/guide.md`](guide.md#adapting-non-crforge-models)).
   - Models trained on an earlier data version receive card-name vocabulary translation, with proxy mappings only where an unseen card or form would otherwise be missing.
-- **Pre-submission diagnostics:** Run `towerbench test --bot <module:factory>` before training or submitting to verify interface compliance, action-mask legality, seat symmetry, Evolution/Champion ability handling, state-reset hygiene, and decision latency.
+- **Pre-submission diagnostics:** Run `towerbench test --bot <module:factory>` before training or submitting to verify interface compliance, action-mask legality, run-time refusals, seat symmetry, mid/late-game stall detection, Evolution/Champion ability handling, state-reset hygiene, and decision latency.
