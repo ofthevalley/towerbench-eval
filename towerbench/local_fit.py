@@ -130,6 +130,21 @@ def _extract_cand_games(records: list[dict[str, Any]], candidate_id: str) -> lis
             row["ability_windows"] = int(aw[seat])
         if isinstance(ap, (list, tuple)) and len(ap) == 2:
             row["ability_plays"] = int(ap[seat])
+        fpt = rec.get("first_play_tick")
+        if isinstance(fpt, (list, tuple)) and len(fpt) == 2 and fpt[seat] is not None:
+            row["first_play_s"] = round(float(fpt[seat]) / 20.0, 2)
+        cwd = rec.get("capped_wait_decisions")
+        if isinstance(cwd, (list, tuple)) and len(cwd) == 2 and cwd[seat] is not None:
+            row["capped_wait_decisions"] = int(cwd[seat])
+        decs = rec.get("decisions")
+        if isinstance(decs, (list, tuple)) and len(decs) == 2 and decs[seat] is not None:
+            row["decisions"] = int(decs[seat])
+        rref = rec.get("run_refusals")
+        if isinstance(rref, (list, tuple)) and len(rref) == 2 and rref[seat] is not None:
+            row["run_refusals"] = int(rref[seat])
+        stl = rec.get("stalled")
+        if isinstance(stl, (list, tuple)) and len(stl) == 2 and stl[seat] is not None:
+            row["stalled"] = bool(stl[seat])
         lm = rec.get("latency_ms")
         if isinstance(lm, (list, tuple)) and len(lm) == 2 and isinstance(lm[seat], dict):
             for k in ("p50", "p95", "max"):

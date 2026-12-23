@@ -45,10 +45,18 @@ def _load_game_telemetry(summary: dict[str, Any], out: Path) -> list[dict[str, A
         crowns = rec.get("crowns") or [0, 0]
         lm = (rec.get("latency_ms") or [{}, {}])[seat]
         nw = (rec.get("non_wait_latency_ms") or [{}, {}])[seat]
+        decks_rec = rec.get("decks") or ["", ""]
+        fpt = (rec.get("first_play_tick") or [None, None])[seat]
+        cwd = (rec.get("capped_wait_decisions") or [None, None])[seat]
+        decs = (rec.get("decisions") or [None, None])[seat]
+        rref = (rec.get("run_refusals") or [None, None])[seat]
+        stl = (rec.get("stalled") or [None, None])[seat]
         row: dict[str, Any] = {
             "game": rec.get("game"),
             "seat": seat,
             "opp_id": opp_id,
+            "cand_deck": decks_rec[seat] if len(decks_rec) == 2 else "",
+            "opp_deck": decks_rec[1 - seat] if len(decks_rec) == 2 else "",
             "y": y,
             "cand_crowns": int(crowns[seat]),
             "opp_crowns": int(crowns[1 - seat]),
@@ -57,6 +65,16 @@ def _load_game_telemetry(summary: dict[str, Any], out: Path) -> list[dict[str, A
             "ability_windows": int((rec.get("ability_windows") or [0, 0])[seat]),
             "ability_plays": int((rec.get("ability_plays") or [0, 0])[seat]),
         }
+        if fpt is not None:
+            row["first_play_s"] = round(float(fpt) / 20.0, 2)
+        if cwd is not None:
+            row["capped_wait_decisions"] = int(cwd)
+        if decs is not None:
+            row["decisions"] = int(decs)
+        if rref is not None:
+            row["run_refusals"] = int(rref)
+        if stl is not None:
+            row["stalled"] = bool(stl)
         for k in ("p50", "p95", "max"):
             if lm.get(k) is not None:
                 row[f"latency_{k}_ms"] = float(lm[k])
@@ -78,6 +96,18 @@ def _load_game_telemetry(summary: dict[str, Any], out: Path) -> list[dict[str, A
 def _fmt_mmss(sec: float) -> str:
     s = int(round(max(0.0, sec)))
     return f"{s // 60}:{s % 60:02d}"
+
+
+def _fmt_wl(wins: float, games: int) -> str:
+    """Format win/loss record cleanly as ``6W–14L`` (or ``6W–13L–1D`` with draws)."""
+    if abs(wins - round(wins)) > 1e-6:
+        w_i = int(wins)
+        dr = int(round((wins - w_i) * 2))
+        l_i = max(0, games - w_i - dr)
+        return f"{w_i}W–{l_i}L–{dr}D"
+    w_i = int(round(wins))
+    l_i = max(0, games - w_i)
+    return f"{w_i}W–{l_i}L"
 
 
 def _fmt_ms(val: float | None) -> str:
@@ -190,7 +220,7 @@ def _render_elo_ladder_svg(
     xmax = math.ceil((hi_raw + 80.0) / 100.0) * 100.0
     span = max(200.0, xmax - xmin)
 
-    w = 880
+    w = 920
     row_h = 40
     top_pad = 16
     bot_pad = 34
@@ -251,7 +281,12 @@ def _render_elo_ladder_svg(
             f'<text x="{x_left - 12:.1f}" y="{yc + 4:.1f}" text-anchor="end" fill="{lbl_col}" font-size="11.5" font-weight="{lbl_wt}" font-family="var(--font-mono)">{_esc(_short_lbl(lbl))}</text>'
         )
         # Right numeric readout
-        val_txt = f"{val:.0f} ± {err:.0f}" if err > 0 else f"{val:.0f}"
+        if is_cand and elo_ci is not None:
+            val_txt = f"~{val:.0f} ({float(elo_ci[0]):.0f}–{float(elo_ci[1]):.0f})"
+        elif err > 0:
+            val_txt = f"{val:.0f} ± {err:.0f}"
+        else:
+            val_txt = f"{val:.0f}"
         parts.append(
             f'<text x="{x_right + 14:.1f}" y="{yc + 4:.1f}" text-anchor="start" fill="{lbl_col}" font-size="12" font-weight="{lbl_wt}" font-family="var(--font-mono)">{val_txt}</text>'
         )
@@ -385,37 +420,23 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
     if max_nw is None and any("non_wait_max_ms" in g for g in games):
         max_nw = round(float(max(g["non_wait_max_ms"] for g in games if "non_wait_max_ms" in g)), 2)
 
-    # KPI values
+    # KPI values (clean headline metrics — no redundant subtitles)
     if elo_val is not None:
-        elo_err = 0.5 * (float(elo_ci[1]) - float(elo_ci[0])) if elo_ci else 0.0
-        kpi_elo_main = f"{float(elo_val):.0f} <span class='kpi-pm'>± {elo_err:.0f}</span>"
-        kpi_elo_sub = f"95% CI: {elo_ci[0]:.0f} – {elo_ci[1]:.0f}" if elo_ci else "Uncalibrated"
+        kpi_elo_main = f"~{float(elo_val):.0f}"
     else:
         kpi_elo_main = "N/A"
-        kpi_elo_sub = "Uncalibrated"
 
     total_wins = sum(float(st.get("wins", 0.0)) for st in per_opp.values()) if per_opp else sum(float(g.get("y", 0.0)) for g in games)
     if meta_wr is not None:
         kpi_wr_main = f"{100.0 * float(meta_wr):.1f}%"
-        kpi_wr_sub = (
-            f"95% CI: {100.0 * meta_wr_ci[0]:.1f}–{100.0 * meta_wr_ci[1]:.1f}% · {total_wins:g}/{total_games} wins"
-            if meta_wr_ci else f"{total_wins:g}/{total_games} raw wins"
-        )
     else:
         raw_wr = (100.0 * total_wins / total_games) if total_games > 0 else 0.0
         kpi_wr_main = f"{raw_wr:.1f}%"
-        kpi_wr_sub = f"{total_wins:g}/{total_games} raw wins"
 
     kpi_lat_main = (
         f"{float(p50_all):.2f} <span class='kpi-unit'>ms</span>" if (p50_all is not None and float(p50_all) < 1.0)
         else (f"{float(p50_all):.1f} <span class='kpi-unit'>ms</span>" if p50_all is not None else "—")
     )
-    lat_sub_parts = []
-    if p50_nw is not None:
-        lat_sub_parts.append(f"non-WAIT {float(p50_nw):.2f}" if float(p50_nw) < 1.0 else f"non-WAIT {float(p50_nw):.1f}")
-    if p95_all is not None:
-        lat_sub_parts.append(f"p95 {float(p95_all):.2f}" if float(p95_all) < 1.0 else f"p95 {float(p95_all):.1f}")
-    kpi_lat_sub = (" · ".join(lat_sub_parts) + " ms") if lat_sub_parts else "Decision median"
     hw_lbl = _hardware_label(summary, out)
 
     hangs = int(runtime.get("hangs", 0))
@@ -423,8 +444,12 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
     errors = int(runtime.get("bot_errors", 0))
     faults = int(runtime.get("faults", 0))
     clean_ok = (hangs == 0 and illegal == 0 and errors == 0 and faults == 0)
-    kpi_health_main = '<span class="pill-ok">CLEAN</span>' if clean_ok else '<span class="pill-warn">ISSUES</span>'
-    kpi_health_sub = f"{hangs} hang · {illegal} ill · {errors} err · {faults} flt"
+    if clean_ok:
+        kpi_health_main = '<span class="pill-ok">CLEAN</span>'
+    elif hangs > 0 and illegal == 0 and errors == 0 and faults == 0:
+        kpi_health_main = f'<span class="pill-warn">{hangs} HANG{"S" if hangs != 1 else ""}</span>'
+    else:
+        kpi_health_main = '<span class="pill-warn">ISSUES</span>'
 
     # Elo Ladder SVG
     elo_svg = _render_elo_ladder_svg(bot_name, float(elo_val), elo_ci, ref_elos) if elo_val is not None else ""
@@ -462,16 +487,17 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
             cd_html = "—"
         du = opp_dur.get(oid)
         du_s = _fmt_mmss(float(np.mean(du))) if du else "—"
+        wl_str = _fmt_wl(w_n, g_n)
         bar_col = "#12805c" if wr >= 55.0 else ("#1f4fd6" if wr >= 35.0 else "#c9304a")
         opp_rows_html.append(f"""
         <tr>
           <td class="mono opp-name">{_esc(oid)}</td>
           <td class="mono num">{relo_s}</td>
-          <td class="mono num">{w_n:g} / {g_n}</td>
+          <td class="mono num"><strong>{wl_str}</strong></td>
           <td>
             <div class="wr-cell">
               <div class="wr-bar-track"><div class="wr-bar-fill" style="width:{min(100.0, max(0.0, wr)):.1f}%;background:{bar_col}"></div></div>
-              <span class="mono wr-txt">{wr:.1f}% <span class="muted">[{100.0*ci[0]:.1f}–{100.0*ci[1]:.1f}%]</span></span>
+              <span class="mono wr-txt"><strong>{wr:.1f}%</strong></span>
             </div>
           </td>
           <td class="mono num">{cd_html}</td>
@@ -481,7 +507,11 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
     # Diagnostics Panel 1: Crown Margin
     cdiffs = [int(g["cand_crowns"]) - int(g["opp_crowns"]) for g in games if "cand_crowns" in g and "opp_crowns" in g]
     crown_badge = f"Mean Δ {np.mean(cdiffs):+.2f}" if cdiffs else "No data"
-    crown_svg = _render_crown_svg(cdiffs) if cdiffs else '<div class="empty-note">Crown telemetry unavailable</div>'
+    crown_svg = (
+        _render_crown_svg(cdiffs)
+        + '<div class="crown-legend"><span class="loss-dir">◀ Lost</span><span class="win-dir">Won ▶</span></div>'
+        if cdiffs else '<div class="empty-note">Crown telemetry unavailable</div>'
+    )
 
     # Diagnostics Panel 2: Duration
     d_win = [float(g["duration_s"]) for g in games if "duration_s" in g and float(g.get("y", 0.0)) > 0.5]
@@ -495,9 +525,9 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
 
     # Diagnostics Panel 3: Latency rows
     lat_rows = [
-        ("p50 (median)", p50_all, p50_nw),
-        ("p95 (tail)", p95_all, p95_nw),
-        ("max (peak)", max_all, max_nw),
+        ("Median (p50)", p50_all, p50_nw),
+        ("95th (p95)", p95_all, p95_nw),
+        ("Max", max_all, max_nw),
     ]
     lat_max_val = max([float(v) for _, a, b in lat_rows for v in (a, b) if v is not None] or [1.0])
     lat_html_rows = []
@@ -544,9 +574,11 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
             deck_stats.append((d, (ws / gs) if gs > 0 else -1.0, ws, gs))
         deck_stats.sort(key=lambda t: (-t[1], -t[3], t[0]))
 
-        y_lbl = "Candidate Deck" if summary.get("mode") == "generalist" else "Opponent Deck"
-        deck_pct = 20.0
-        ov_pct_w = 13.0
+        is_gen = summary.get("mode", "generalist") == "generalist"
+        hm_title = "Your Deck vs. Opponent Bot" if is_gen else "Opponent Deck vs. Opponent Bot"
+        row_hdr_lbl = "Your Deck ↓" if is_gen else "Opponent Deck ↓"
+        deck_pct = 21.0
+        ov_pct_w = 15.0
         opp_pct_w = (100.0 - deck_pct - ov_pct_w) / max(len(hm_opps), 1)
         colgroup = (
             f'<colgroup><col style="width:{deck_pct:.1f}%">'
@@ -563,15 +595,17 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
             for o in hm_opps:
                 cell = matrix.get(d, {}).get(o)
                 if cell and cell.get("games", 0) > 0:
-                    pct = 100.0 * float(cell["wins"]) / int(cell["games"])
+                    cw = float(cell["wins"])
+                    cg = int(cell["games"])
+                    pct = 100.0 * cw / cg
                     bg, fg = _heat_style(pct)
-                    tds.append(f'<td class="hm-cell mono" style="background:{bg};color:{fg}"><strong>{pct:.0f}%</strong><span class="hm-n">({int(cell["games"])})</span></td>')
+                    tds.append(f'<td class="hm-cell mono" style="background:{bg};color:{fg}"><strong>{pct:.0f}%</strong><span class="hm-n">{_fmt_wl(cw, cg)}</span></td>')
                 else:
                     tds.append('<td class="hm-cell hm-empty mono">—</td>')
             if gs > 0:
                 ov_pct = 100.0 * wr
                 bg, fg = _heat_style(ov_pct)
-                ov_td = f'<td class="hm-cell hm-overall mono" style="background:{bg};color:{fg}"><strong>{ov_pct:.0f}%</strong><span class="hm-n">({gs})</span></td>'
+                ov_td = f'<td class="hm-cell hm-overall mono" style="background:{bg};color:{fg}"><strong>{ov_pct:.0f}%</strong><span class="hm-n">{_fmt_wl(ws, gs)}</span></td>'
             else:
                 ov_td = '<td class="hm-cell hm-overall hm-empty mono">—</td>'
             hm_rows.append(f'<tr><td class="hm-deck mono">{_esc(d)}</td>{"".join(tds)}{ov_td}</tr>')
@@ -588,23 +622,22 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
             if og > 0:
                 opct = 100.0 * ow / og
                 bg, fg = _heat_style(opct)
-                foot_tds.append(f'<td class="hm-cell hm-foot-cell mono" style="background:{bg};color:{fg}"><strong>{opct:.0f}%</strong><span class="hm-n">({og})</span></td>')
+                foot_tds.append(f'<td class="hm-cell hm-foot-cell mono" style="background:{bg};color:{fg}"><strong>{opct:.0f}%</strong><span class="hm-n">{_fmt_wl(ow, og)}</span></td>')
             else:
                 foot_tds.append('<td class="hm-cell hm-foot-cell hm-empty mono">—</td>')
         if grand_g > 0:
             gpct = 100.0 * grand_w / grand_g
             bg, fg = _heat_style(gpct)
-            grand_td = f'<td class="hm-cell hm-overall hm-foot-cell mono" style="background:{bg};color:{fg}"><strong>{gpct:.0f}%</strong><span class="hm-n">({grand_g})</span></td>'
+            grand_td = f'<td class="hm-cell hm-overall hm-foot-cell mono" style="background:{bg};color:{fg}"><strong>{gpct:.0f}%</strong><span class="hm-n">{_fmt_wl(grand_w, grand_g)}</span></td>'
         else:
             grand_td = '<td class="hm-cell hm-overall hm-foot-cell hm-empty mono">—</td>'
-        hm_foot = f'<tfoot><tr><td class="hm-deck hm-foot-label">Overall</td>{"".join(foot_tds)}{grand_td}</tr></tfoot>'
+        hm_foot = f'<tfoot><tr><td class="hm-deck hm-foot-label">All Decks (Total)</td>{"".join(foot_tds)}{grand_td}</tr></tfoot>'
 
         hm_html = f"""
         <section class="card page-break-before">
           <div class="card-head">
             <div>
-              <h2>{_esc(y_lbl)} × Opponent Win Rate</h2>
-              <p class="card-sub">Sorted strongest → weakest by candidate overall win rate · cell shows win% and (games)</p>
+              <h2>{_esc(hm_title)}</h2>
             </div>
             <div class="hm-scale">
               <span>0%</span>
@@ -615,12 +648,150 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
           <div class="table-wrap">
             <table class="hm-table">
               {colgroup}
-              <thead><tr><th class="left">{_esc(y_lbl)}</th>{ths}<th class="hm-overall-th">Overall</th></tr></thead>
+              <thead>
+                <tr>
+                  <th rowspan="2" class="hm-row-lbl">{_esc(row_hdr_lbl)}</th>
+                  <th colspan="{len(hm_opps)}" class="hm-super">Opponent Bot →</th>
+                  <th rowspan="2" class="hm-overall-th">Overall (W–L)</th>
+                </tr>
+                <tr>{ths}</tr>
+              </thead>
               <tbody>{"".join(hm_rows)}</tbody>
               {hm_foot}
             </table>
           </div>
         </section>"""
+
+    # Page 2 secondary analytics: Opponent Deck Matchups + Game Phase & Telemetry
+    p2_extra_html = ""
+    if games:
+        opp_deck_agg: dict[str, dict[str, float]] = {}
+        phase_agg: dict[str, dict[str, float]] = {
+            "Regulation (≤3:00)": {"w": 0.0, "g": 0},
+            "Overtime (3:00–5:00)": {"w": 0.0, "g": 0},
+            "Tiebreaker (5:00)": {"w": 0.0, "g": 0},
+        }
+        fp_vals: list[float] = []
+        tot_dur_s = 0.0
+        tot_cp = 0
+        has_cp = False
+        tot_cw = 0
+        tot_dec_g = 0
+        tot_rref = 0
+        has_rref = False
+        stalled_cnt = 0
+        has_stalled = False
+        for g in games:
+            odk = str(g.get("opp_deck") or "")
+            if odk:
+                st_o = opp_deck_agg.setdefault(odk, {"w": 0.0, "g": 0})
+                st_o["g"] += 1
+                st_o["w"] += float(g.get("y", 0.0))
+            if "duration_s" in g:
+                ds = float(g["duration_s"])
+                tot_dur_s += ds
+                ph = "Regulation (≤3:00)" if ds <= 180.0 else ("Overtime (3:00–5:00)" if ds < 299.0 else "Tiebreaker (5:00)")
+                phase_agg[ph]["g"] += 1
+                phase_agg[ph]["w"] += float(g.get("y", 0.0))
+            if "first_play_s" in g and g["first_play_s"] is not None:
+                fp_vals.append(float(g["first_play_s"]))
+            if "card_plays" in g:
+                tot_cp += int(g["card_plays"])
+                has_cp = True
+            if "capped_wait_decisions" in g:
+                tot_cw += int(g["capped_wait_decisions"])
+                tot_dec_g += int(g.get("decisions") or 0)
+            if "run_refusals" in g:
+                tot_rref += int(g["run_refusals"])
+                has_rref = True
+            if "stalled" in g:
+                stalled_cnt += 1 if g["stalled"] else 0
+                has_stalled = True
+
+        # Fallback to diagnostics dict if per-game fields were omitted
+        diag = summary.get("diagnostics") or {}
+        if not has_rref and diag.get("run_refusals") is not None:
+            tot_rref = int(diag["run_refusals"])
+            has_rref = True
+        if not has_stalled and diag.get("stalled_games") is not None:
+            stalled_cnt = int(diag["stalled_games"])
+            has_stalled = True
+        elif not has_stalled and runtime.get("stalled_games") is not None:
+            stalled_cnt = int(runtime["stalled_games"])
+            has_stalled = True
+
+        # Left card: Win Rate vs Opponent's Deck (only when >=2 distinct opponent decks exist)
+        min_mu_g = 2 if sum(1 for v in opp_deck_agg.values() if v["g"] >= 2) >= 4 else 1
+        mu_items = [
+            (v["w"] / v["g"], int(v["g"]), v["w"], dk)
+            for dk, v in opp_deck_agg.items() if v["g"] >= min_mu_g
+        ]
+        mu_card_html = ""
+        if len(mu_items) >= 2:
+            mu_items.sort(key=lambda t: (-t[0], -t[1], t[3]))
+            k_show = min(5, max(1, len(mu_items) // 2))
+            best_mu = mu_items[:k_show]
+            worst_mu = list(reversed(mu_items[-k_show:]))
+            easy_rows = "".join(
+                f'<div class="mu-row"><span class="mu-deck mono">{_esc(dk)}</span>'
+                f'<span class="mu-stat mono"><strong>{100.0*wr:.0f}%</strong> · {_fmt_wl(w_v, g_v)}</span></div>'
+                for wr, g_v, w_v, dk in best_mu
+            )
+            hard_rows = "".join(
+                f'<div class="mu-row"><span class="mu-deck mono">{_esc(dk)}</span>'
+                f'<span class="mu-stat mono"><strong>{100.0*wr:.0f}%</strong> · {_fmt_wl(w_v, g_v)}</span></div>'
+                for wr, g_v, w_v, dk in worst_mu
+            )
+            mu_card_html = f"""
+            <div class="card">
+              <div class="card-head"><div><h2>Win Rate vs. Opponent's Deck</h2></div></div>
+              <div class="mu-split">
+                <div class="mu-col good"><h3>Best Matchups</h3>{easy_rows}</div>
+                <div class="mu-col bad"><h3>Hardest Matchups</h3>{hard_rows}</div>
+              </div>
+            </div>"""
+
+        # Right card: Game Phase & Telemetry
+        phase_rows_html = []
+        for lbl, st_p in phase_agg.items():
+            if st_p["g"] > 0:
+                pct = 100.0 * st_p["w"] / st_p["g"]
+                col = "#12805c" if pct >= 55.0 else ("#c9304a" if pct <= 45.0 else "#1f4fd6")
+                phase_rows_html.append(
+                    f'<div class="phase-row">'
+                    f'<span class="phase-lbl">{lbl}</span>'
+                    f'<div class="phase-track"><div class="phase-fill" style="width:{pct:.1f}%;background:{col}"></div></div>'
+                    f'<span class="phase-val mono"><strong>{pct:.0f}%</strong> ({_fmt_wl(st_p["w"], int(st_p["g"]))})</span>'
+                    f'</div>'
+                )
+        beh_boxes: list[str] = []
+        if fp_vals:
+            beh_boxes.append(f'<div class="beh-box"><div class="beh-k">First Play Avg</div><div class="beh-v mono">{float(np.mean(fp_vals)):.1f}s</div></div>')
+        if has_cp and tot_dur_s > 0:
+            beh_boxes.append(f'<div class="beh-box"><div class="beh-k">Card Tempo</div><div class="beh-v mono">{tot_cp / (tot_dur_s / 60.0):.1f}/m</div></div>')
+        if aw > 0:
+            beh_boxes.append(f'<div class="beh-box"><div class="beh-k">Ability Usage</div><div class="beh-v mono">{100.0 * ap / aw:.1f}%</div></div>')
+        if tot_dec_g > 0:
+            beh_boxes.append(f'<div class="beh-box"><div class="beh-k">10-Elixir Leak</div><div class="beh-v mono">{100.0 * tot_cw / tot_dec_g:.1f}%</div></div>')
+        if has_rref:
+            beh_boxes.append(f'<div class="beh-box"><div class="beh-k">Run Refusals</div><div class="beh-v mono">{tot_rref}</div></div>')
+        if has_stalled:
+            beh_boxes.append(f'<div class="beh-box"><div class="beh-k">Stalled Games</div><div class="beh-v mono">{stalled_cnt} / {total_games or len(games)}</div></div>')
+
+        phase_card_html = ""
+        if phase_rows_html or beh_boxes:
+            beh_strip = f'<div class="beh-grid">{"".join(beh_boxes)}</div>' if beh_boxes else ""
+            phase_card_html = f"""
+            <div class="card">
+              <div class="card-head"><div><h2>Game Phase &amp; Telemetry</h2></div></div>
+              <div class="phase-list">{"".join(phase_rows_html)}</div>
+              {beh_strip}
+            </div>"""
+
+        if mu_card_html and phase_card_html:
+            p2_extra_html = f'<section class="p2-grid">{mu_card_html}{phase_card_html}</section>'
+        elif mu_card_html or phase_card_html:
+            p2_extra_html = f'<section>{mu_card_html}{phase_card_html}</section>'
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -796,15 +967,76 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
   .hm-grad {{ display: inline-block; width: 64px; height: 8px; border-radius: 999px; background: linear-gradient(90deg, #f8c8d0, #fbf6e2, #bcebd9); border: 1px solid var(--line); }}
   .empty-note {{ padding: 36px 12px; text-align: center; color: var(--muted); font-size: 12px; }}
 
+  .kpi-primary {{
+    border-color: #b7c8f8;
+    background: linear-gradient(180deg, #f6f9ff 0%, #ffffff 100%);
+  }}
+  .kpi-ref .kpi-val {{ color: #3b4669; font-weight: 700; }}
+  .tag-ref {{
+    display: inline-block; background: #eef1f6; color: #475569;
+    font-size: 9.5px; font-weight: 700; letter-spacing: 0.05em;
+    padding: 1px 6px; border-radius: 999px; margin-left: 5px; vertical-align: 1px;
+  }}
+  .section-divider {{
+    margin: 14px 0 8px;
+    padding-top: 12px;
+    border-top: 1px dashed #e2e8f0;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+  }}
+  .section-divider h3 {{ font-size: 12.5px; font-weight: 700; color: #3b4669; }}
+  .crown-legend {{ display: flex; justify-content: space-between; font-size: 10.5px; font-weight: 600; margin-top: 4px; padding: 0 28px; }}
+  .crown-legend .loss-dir {{ color: var(--red); }}
+  .crown-legend .win-dir {{ color: var(--green); }}
+  table.hm-table th.hm-super {{
+    font-size: 10px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--navy); background: #eef3ff; border-radius: 6px; padding: 5px 8px;
+  }}
+  table.hm-table th.hm-row-lbl {{
+    text-align: left; font-size: 10px; font-weight: 800; letter-spacing: 0.06em;
+    text-transform: uppercase; color: var(--navy); background: #f3f5fa;
+    border-radius: 6px; padding: 6px 8px; vertical-align: middle;
+  }}
+  .p2-grid {{ display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; }}
+  .mu-split {{ display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 4px; }}
+  .mu-col h3 {{ font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 6px; }}
+  .mu-col.good h3 {{ color: var(--green); }}
+  .mu-col.bad h3 {{ color: var(--red); }}
+  .mu-row {{ display: flex; justify-content: space-between; align-items: center; padding: 5px 8px; border-radius: 6px; background: var(--surface-2); margin-bottom: 4px; font-size: 11.5px; }}
+  .mu-deck {{ font-weight: 600; color: var(--text); }}
+  .mu-stat {{ font-size: 11px; color: var(--text-2); }}
+  .phase-list {{ display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }}
+  .phase-row {{ display: grid; grid-template-columns: 145px 1fr 108px; align-items: center; gap: 8px; font-size: 11.5px; }}
+  .phase-lbl {{ font-weight: 600; color: var(--text); }}
+  .phase-track {{ height: 8px; background: #eef1f6; border-radius: 999px; overflow: hidden; }}
+  .phase-fill {{ height: 100%; border-radius: 999px; background: var(--brand); }}
+  .phase-val {{ text-align: right; color: var(--text-2); font-size: 11px; }}
+  .beh-grid {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid #efefe9; }}
+  .beh-box {{ background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }}
+  .beh-k {{ font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }}
+  .beh-v {{ font-size: 15px; font-weight: 800; color: var(--text); margin-top: 2px; }}
+
   footer {{ max-width: 1080px; margin: 0 auto 24px; padding: 0 20px; font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }}
 
   @media print {{
-    @page {{ size: letter; margin: 8mm; }}
-    body {{ background: #ffffff; zoom: 0.86; }}
-    .hero {{ border-radius: 10px; padding: 13px 18px; }}
-    .wrap {{ margin: 10px auto 0; padding: 0; gap: 10px; }}
-    .card {{ box-shadow: none; break-inside: avoid; page-break-inside: avoid; padding: 12px 14px; }}
-    .kpi {{ box-shadow: none; padding: 10px 12px; }}
+    @page {{ size: letter; margin: 6mm; }}
+    body {{ background: #ffffff; zoom: 0.85; }}
+    .hero {{ border-radius: 10px; padding: 12px 16px; }}
+    .wrap {{ margin: 8px auto 0; padding: 0; gap: 8px; }}
+    .card {{ box-shadow: none; break-inside: avoid; page-break-inside: avoid; padding: 10px 12px; }}
+    .card-head {{ margin-bottom: 6px; }}
+    .kpi {{ box-shadow: none; padding: 9px 12px; }}
+    table.score-table td, table.score-table th {{ padding: 6px 10px; }}
+    .section-divider {{ margin: 8px 0 4px; padding-top: 8px; }}
+    table.hm-table {{ border-spacing: 2px; font-size: 10.5px; }}
+    td.hm-deck, td.hm-cell {{ padding: 3px 6px; }}
+    .p2-grid {{ gap: 10px; }}
+    .mu-row {{ padding: 4px 7px; margin-bottom: 3px; }}
+    .beh-grid {{ margin-top: 8px; padding-top: 8px; gap: 6px; }}
+    .beh-box {{ padding: 6px 8px; }}
     .page-break-before {{ break-before: page; page-break-before: always; }}
     footer {{ padding: 8px 0 0; margin-bottom: 0; }}
   }}
@@ -816,7 +1048,7 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
       <div>
         <div class="brand-row">
           <span class="brand-title">TowerBench Eval</span>
-          <span class="badge-unofficial">Unofficial ELO Estimate</span>
+          <span class="badge-unofficial">Local Eval</span>
         </div>
         <h1 class="mono">{_esc(bot_name)}</h1>
         <div class="hero-meta">
@@ -832,44 +1064,39 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
 
   <main class="wrap">
     <section class="kpi-grid">
-      <div class="kpi">
-        <div class="kpi-label">Estimated Elo</div>
-        <div class="kpi-val mono">{kpi_elo_main}</div>
-        <div class="kpi-sub mono">{kpi_elo_sub}</div>
-      </div>
-      <div class="kpi">
+      <div class="kpi kpi-primary">
         <div class="kpi-label">Meta Win Rate</div>
         <div class="kpi-val mono">{kpi_wr_main}</div>
-        <div class="kpi-sub mono">{kpi_wr_sub}</div>
+      </div>
+      <div class="kpi kpi-ref">
+        <div class="kpi-label">Estimated Elo <span class="tag-ref">FOR REFERENCE</span></div>
+        <div class="kpi-val mono">{kpi_elo_main}</div>
       </div>
       <div class="kpi">
         <div class="kpi-label">Decision Latency (p50)</div>
         <div class="kpi-val mono">{kpi_lat_main}</div>
-        <div class="kpi-sub mono">{kpi_lat_sub}</div>
       </div>
       <div class="kpi">
         <div class="kpi-label">Runtime Health</div>
         <div class="kpi-val">{kpi_health_main}</div>
-        <div class="kpi-sub mono">{kpi_health_sub}</div>
       </div>
     </section>
 
     <section class="card">
       <div class="card-head">
         <div>
-          <h2>Elo Placement &amp; Per-Opponent Scoreboard</h2>
-          <p class="card-sub">Calibrated against anchored reference opponents on snapshot {_esc(snap_id)} (95% confidence intervals)</p>
+          <h2>Head-to-Head vs. Reference Bots</h2>
         </div>
+        <span class="chip mono">Snapshot {_esc(snap_id)}</span>
       </div>
-      {elo_svg}
       <div class="table-wrap">
         <table class="score-table">
           <thead>
             <tr>
-              <th>Reference Opponent</th>
+              <th>Opponent Bot</th>
               <th class="num">Ref Elo</th>
-              <th class="num">Record</th>
-              <th>Win Rate (95% CI)</th>
+              <th class="num">Record (W–L)</th>
+              <th>Win Rate</th>
               <th class="num">Avg ΔCrowns</th>
               <th class="num">Avg Duration</th>
             </tr>
@@ -877,14 +1104,14 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
           <tbody>{"".join(opp_rows_html)}</tbody>
         </table>
       </div>
+      {f'<div class="section-divider"><h3>Estimated Elo <span class="tag-ref">FOR REFERENCE ONLY</span></h3></div>{elo_svg}' if elo_svg else ''}
     </section>
 
     <section class="diag-grid">
       <div class="card">
         <div class="card-head">
           <div>
-            <h2>Crown Margin Distribution</h2>
-            <p class="card-sub">Candidate − opponent crowns across completed games</p>
+            <h2>Crown Margin</h2>
           </div>
           <span class="chip mono">{crown_badge}</span>
         </div>
@@ -894,8 +1121,7 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
       <div class="card">
         <div class="card-head">
           <div>
-            <h2>Game Duration (Wins vs. Losses)</h2>
-            <p class="card-sub">Vertical guides mark 2× elixir (2:00), OT (3:00), and Tiebreaker (5:00)</p>
+            <h2>Game Duration</h2>
           </div>
           <div class="leg-row">{"".join(dur_legend)}</div>
         </div>
@@ -905,8 +1131,7 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
       <div class="card">
         <div class="card-head">
           <div>
-            <h2>Decision Latency Profile</h2>
-            <p class="card-sub">Per-decision wall time across all ticks vs. card/ability plays</p>
+            <h2>Per-Decision Wall Time</h2>
           </div>
           <div class="leg-row">
             <span class="leg-item"><i class="dot" style="background:var(--brand)"></i>All</span>
@@ -926,8 +1151,7 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
       <div class="card">
         <div class="card-head">
           <div>
-            <h2>Seat Symmetry &amp; Gameplay Activity</h2>
-            <p class="card-sub">Side-swapped seat 0 (bottom) vs. seat 1 (top) balance</p>
+            <h2>Seat Symmetry</h2>
           </div>
         </div>
         <div class="seat-grid">
@@ -953,10 +1177,11 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
     </section>
 
     {hm_html}
+    {p2_extra_html}
   </main>
 
   <footer class="mono">
-    <span>TowerBench Local Evaluation SDK · Unofficial ELO Estimate</span>
+    <span>TowerBench Local Evaluation SDK · Estimated Elo &amp; CI for reference only</span>
     <span>crforge data {_esc(game_data or snap_id)}</span>
   </footer>
 </body>
@@ -969,7 +1194,7 @@ def _render_html_with_browser(html_path: Path, pdf_path: Path, png_path: Path, *
     if not browser:
         return False
     url = html_path.resolve().as_uri()
-    est_h = 1360 + (155 + deck_rows * 34 if deck_rows > 0 else 0)
+    est_h = 1320 + (420 + deck_rows * 34 if deck_rows > 0 else 280)
     for mode_flag in ("--headless=new", "--headless"):
         base = [browser, mode_flag, "--disable-gpu", "--no-sandbox", "--hide-scrollbars"]
         try:
@@ -1045,8 +1270,8 @@ def _save_matplotlib_fallback(summary: dict[str, Any], out: Path, *, write_pdf: 
                     va="center", fontsize=9.5, fontweight="bold" if is_c else "normal", color="#121a33")
         ax.set_yticks(y)
         ax.set_yticklabels([t[0] for t in items], fontsize=9.5)
-        ax.set_xlabel("TowerBench Elo (Unofficial ELO Estimate)")
-        ax.set_title(f"{bot_name} — {mode} Elo Placement [Unofficial ELO Estimate]\nSnapshot: {snap_id}", fontsize=10.5, fontweight="bold")
+        ax.set_xlabel("Estimated Elo (for reference only)")
+        ax.set_title(f"{bot_name} — {mode} Estimated Elo [for reference only]\nSnapshot: {snap_id}", fontsize=10.5, fontweight="bold")
         ax.set_xlim(max(400.0, min(v - e for v, e in zip(vals, errs)) - 90.0), max(v + e for v, e in zip(vals, errs)) + 170.0)
         ax.grid(axis="x", linestyle="--", alpha=0.3)
         _clean(ax)
@@ -1059,7 +1284,7 @@ def _save_matplotlib_fallback(summary: dict[str, Any], out: Path, *, write_pdf: 
     # 2. Diagnostics 2x2
     if games or runtime:
         fig, axes = plt.subplots(2, 2, figsize=(10.0, 6.4))
-        fig.suptitle(f"{bot_name} — Gameplay & Runtime Diagnostics [Unofficial ELO Estimate]", fontsize=11, fontweight="bold")
+        fig.suptitle(f"{bot_name} — Gameplay & Runtime Diagnostics", fontsize=11, fontweight="bold")
         cdiffs = [int(g["cand_crowns"]) - int(g["opp_crowns"]) for g in games if "cand_crowns" in g and "opp_crowns" in g]
         ax = axes[0, 0]
         if cdiffs:
@@ -1184,7 +1409,7 @@ def _save_matplotlib_fallback(summary: dict[str, Any], out: Path, *, write_pdf: 
                                 fontsize=7.8, color="#121a33" if 25 <= v <= 78 else "#ffffff",
                                 fontweight="bold" if is_marg else "normal")
             fig.colorbar(im, ax=ax, fraction=0.04, pad=0.03).set_label("Win Rate (%)")
-            ax.set_title(f"{bot_name} — Deck × Opponent Win Rate [Unofficial ELO Estimate]", fontsize=10.5, fontweight="bold")
+            ax.set_title(f"{bot_name} — Your Deck vs. Opponent Bot", fontsize=10.5, fontweight="bold")
             fig.tight_layout()
             p3 = out / "deck_heatmap.png"
             fig.savefig(p3, dpi=150, bbox_inches="tight")

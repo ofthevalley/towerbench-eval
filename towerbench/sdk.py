@@ -298,10 +298,33 @@ class EvalResult:
     def format_text(self, *, verbose: bool = False) -> str:
         d = self.data
         lvl = d.get("card_level", R.CARD_LEVEL)
+        per_opp = d.get("per_opponent") or {}
+
+        def _fmt_wl(wins: float, games: int) -> str:
+            if abs(wins - round(wins)) > 1e-6:
+                w_i = int(wins)
+                dr = int(round((wins - w_i) * 2))
+                l_i = max(0, games - w_i - dr)
+                return f"{w_i}W–{l_i}L–{dr}D"
+            w_i = int(round(wins))
+            l_i = max(0, games - w_i)
+            return f"{w_i}W–{l_i}L"
+
+        total_clean = int(d.get("total_clean_games") or 0)
+        total_sched = int(d.get("total_games") or d.get("games_scheduled") or total_clean)
+        total_wins = sum(float(st.get("wins", 0.0)) for st in per_opp.values())
+        total_played = sum(int(st.get("games", 0)) for st in per_opp.values()) or total_clean
+        wl_all = _fmt_wl(total_wins, total_played) if total_played > 0 else "0W–0L"
+        games_str = (
+            f"{total_clean}/{total_sched} clean ({wl_all})"
+            if total_sched > total_clean
+            else f"{total_clean} clean ({wl_all})"
+        )
+
         lines = [
-            f"TowerBench Eval [Unofficial ELO Estimate] — snapshot {d['snapshot_id']}",
+            f"TowerBench Local Eval — snapshot {d['snapshot_id']}",
             f"Mode: {d['mode'].capitalize()} ({d['mode_detail']}) | Level {lvl} (cards & towers) | "
-            f"Games: {d['total_clean_games']} paired | Opponents: {', '.join(d['opponents'])}",
+            f"Games: {games_str}",
         ]
         if d.get("frozen_notice"):
             lines.append(f"  {d['frozen_notice']}")
@@ -310,15 +333,36 @@ class EvalResult:
         if d.get("custom_deck_unadjusted_matchups"):
             lines.append("  Note: custom deck outside snapshot pool (deck counter-matchups unadjusted).")
         lines.append("")
+
+        if d.get("meta_win_rate") is not None:
+            n_opps = len(per_opp) or len(d.get("opponents") or ())
+            opp_s = f"{n_opps} reference opponent" + ("" if n_opps == 1 else "s")
+            lines.append(f"  Meta Win Rate:    {100*d['meta_win_rate']:.1f}%   ({wl_all} across {opp_s})")
+        elif total_played > 0:
+            lines.append(f"  Win Rate:         {100.0*total_wins/total_played:.1f}%   ({wl_all})")
+
+        if per_opp:
+            lines.append("")
+            lines.append("  Head-to-Head vs Reference Opponents:")
+            for opp, st in per_opp.items():
+                wr = 100.0 * st["win_rate"] if st.get("win_rate") is not None else 0.0
+                wl = _fmt_wl(float(st.get("wins", 0.0)), int(st.get("games", 0)))
+                lines.append(f"    vs {opp:<33s} {wl:<10s} {wr:5.1f}%")
+
+        lines.append("")
         if d.get("elo") is not None and d.get("elo_ci95"):
-            half = 0.5 * (d["elo_ci95"][1] - d["elo_ci95"][0])
-            lines.append(f"  Estimated Elo:    {d['elo']:.0f} ± {half:.0f}   "
-                         f"(95% CI: {d['elo_ci95'][0]:.0f} .. {d['elo_ci95'][1]:.0f})")
+            lines.append(
+                f"  Estimated Elo:    ~{d['elo']:.0f}   "
+                f"(95% CI: {d['elo_ci95'][0]:.0f} .. {d['elo_ci95'][1]:.0f})  [for reference only]"
+            )
+            lines.append(
+                "    Local fixed-reference Elo & CIs may differ from the live leaderboard "
+                "as the roster and game counts evolve."
+            )
         else:
             lines.append("  Estimated Elo:    uncalibrated (no matched snapshot reference games)")
-        if d.get("meta_win_rate") is not None and d.get("meta_win_rate_ci95"):
-            lines.append(f"  Meta Win Rate:    {100*d['meta_win_rate']:.1f}% "
-                         f"(95% CI: {100*d['meta_win_rate_ci95'][0]:.1f}% .. {100*d['meta_win_rate_ci95'][1]:.1f}%)")
+
+        lines.append("")
         rt = d.get("runtime", {})
         p50 = f"{rt['latency_p50_ms']:.1f} ms" if rt.get("latency_p50_ms") is not None else "n/a"
         nw = f"{rt['non_wait_p50_ms']:.1f} ms" if rt.get("non_wait_p50_ms") is not None else "n/a"
@@ -333,17 +377,14 @@ class EvalResult:
             tk_s = f", earliest tick {tk}" if tk is not None else ""
             adapter_warns.append(f"{rt['stalled_games']}/{d.get('total_games', d['total_clean_games'])} game(s) stalled at 10 elixir{tk_s}")
         if adapter_warns:
-            lines.append(f"  Adapter health:   WARNING — {'; '.join(adapter_warns)} (Elo may understate model; run `towerbench test`)")
-        lines.append("")
-        for opp, st in (d.get("per_opponent") or {}).items():
-            wr = 100.0 * st["win_rate"] if st.get("win_rate") is not None else 0.0
-            lines.append(f"  vs {opp:<34s} {st['wins']:5.1f} / {st['games']:<4d} ({wr:5.1f}%)")
-        sat = [opp for opp, st in (d.get("per_opponent") or {}).items()
+            lines.append(f"  Adapter health:   WARNING — {'; '.join(adapter_warns)} (run `towerbench test`)")
+
+        sat = [opp for opp, st in per_opp.items()
                if st.get("games", 0) >= 10 and st.get("win_rate") in (0.0, 1.0)]
-        if sat and len(d.get("per_opponent") or {}) > 1:
-            non_sat = [o for o in d["per_opponent"] if o not in sat]
-            hint = f" (try --opponents {','.join(non_sat)} or a larger --budget for a tighter CI)" if non_sat else ""
-            lines.append(f"\n  Note: {len(sat)}/{len(d['per_opponent'])} opponents saturated at 0%/100%{hint}.")
+        if sat and len(per_opp) > 1:
+            non_sat = [o for o in per_opp if o not in sat]
+            hint = f" (try --opponents {','.join(non_sat)} or a larger --budget)" if non_sat else ""
+            lines.append(f"\n  Note: {len(sat)}/{len(per_opp)} opponents saturated at 0%/100%{hint}.")
         if d.get("diagnostics") and (verbose or self.has_adapter_issues):
             lines.append("")
             lines.append(self.format_diagnostic_report())

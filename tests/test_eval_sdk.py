@@ -116,6 +116,7 @@ def test_snapshot_version_matching_and_frozen_cutoff(tmp_path):
     (sroot / "17.456.261213").mkdir(parents=True)
 
     fb = json.loads(FALLBACK_SNAP.read_text(encoding="utf-8"))
+    fb_sid = fb["snapshot_id"]
     snap17 = json.loads(json.dumps(fb))
     snap16 = json.loads(json.dumps(fb))
     snap16["snapshot_id"] = "16.635.8-20261205"
@@ -130,11 +131,11 @@ def test_snapshot_version_matching_and_frozen_cutoff(tmp_path):
         "editions": {
             "17.456.261213": {
                 "status": "active",
-                "latest_snapshot_id": "17.456.261213-20261219",
+                "latest_snapshot_id": fb_sid,
                 "latest_url": "17.456.261213/latest.json",
                 "meta_pool_url": "17.456.261213/meta_pool.json",
                 "cutoff_at": None,
-                "snapshots": ["17.456.261213-20261219"],
+                "snapshots": [fb_sid],
             },
             "16.635.8": {
                 "status": "frozen",
@@ -158,7 +159,7 @@ def test_snapshot_version_matching_and_frozen_cutoff(tmp_path):
 
     # 1. Auto-match active 17.456.261213 merges meta_pool weights
     r17 = REF.resolve_snapshot("auto", local_game_data="17.456.261213", offline=True, cache_dir=cache_dir)
-    assert r17.snapshot_id == "17.456.261213-20261219"
+    assert r17.snapshot_id == fb_sid
     assert r17.frozen_notice is None
     assert abs(r17.decks[0]["weight"] - 0.5) < 1e-6
 
@@ -417,4 +418,105 @@ def test_level_display_and_override(tmp_path):
     assert "Level 11 (cards & towers)" in er.format_text()
     html = build_report_html(er.data, tmp_path)
     assert "Level: <strong>11</strong> (cards &amp; towers)" in html
+
+
+def test_win_rate_primary_cli_and_pdf_report(tmp_path):
+    from towerbench.plotting import build_report_html
+    from towerbench.sdk import EvalResult
+
+    outcomes = [
+        {
+            "game": f"g{i}",
+            "seat": i % 2,
+            "opp_id": "golemsmash-v1" if i < 4 else "crrl-ppo-724m-v1",
+            "cand_deck": "royal-hogs" if i % 2 == 0 else "graveyard",
+            "opp_deck": "golem" if i % 2 == 0 else "bait",
+            "y": 1.0 if i in (0, 2, 4, 5, 6) else 0.0,
+            "cand_crowns": 2 if i in (0, 2, 4, 5, 6) else 0,
+            "opp_crowns": 1 if i in (0, 2, 4, 5, 6) else 1,
+            "duration_s": 165.0 if i < 3 else (240.0 if i < 6 else 300.0),
+            "card_plays": 32,
+            "ability_windows": 10,
+            "ability_plays": 3,
+            "first_play_s": 5.0,
+            "capped_wait_decisions": 4,
+            "decisions": 500,
+            "run_refusals": 1 if i == 0 else 0,
+            "stalled": False,
+        }
+        for i in range(8)
+    ]
+    data = {
+        "bot": "Kylmaro-PlanC-u280",
+        "snapshot_id": "17.456.261213-20261221",
+        "game_data": "17.456.261213",
+        "card_level": 11,
+        "mode": "generalist",
+        "mode_detail": "20 meta decks",
+        "total_games": 10,
+        "total_clean_games": 8,
+        "opponents": ["golemsmash-v1", "crrl-ppo-724m-v1"],
+        "elo": 1387.0,
+        "elo_ci95": [1301.0, 1473.0],
+        "meta_win_rate": 0.695,
+        "meta_win_rate_ci95": [0.587, 0.785],
+        "reference_elos": {
+            "golemsmash-v1": {"elo": 1540.0, "elo_se": 17.0},
+            "crrl-ppo-724m-v1": {"elo": 1316.0, "elo_se": 15.0},
+        },
+        "per_opponent": {
+            "golemsmash-v1": {"wins": 2.0, "games": 4, "win_rate": 0.5, "ci95": [0.15, 0.85]},
+            "crrl-ppo-724m-v1": {"wins": 3.0, "games": 4, "win_rate": 0.75, "ci95": [0.30, 0.95]},
+        },
+        "deck_opponent_matrix": {
+            "royal-hogs": {
+                "golemsmash-v1": {"wins": 2.0, "games": 2},
+                "crrl-ppo-724m-v1": {"wins": 1.0, "games": 2},
+            },
+            "graveyard": {
+                "golemsmash-v1": {"wins": 0.0, "games": 2},
+                "crrl-ppo-724m-v1": {"wins": 2.0, "games": 2},
+            },
+        },
+        "runtime": {
+            "latency_p50_ms": 13.8,
+            "latency_p95_ms": 28.4,
+            "latency_max_ms": 88.2,
+            "non_wait_p50_ms": 16.1,
+            "non_wait_p95_ms": 31.7,
+            "non_wait_max_ms": 91.5,
+            "hangs": 2,
+            "illegal_actions": 0,
+            "bot_errors": 0,
+            "faults": 0,
+            "decisions": 4000,
+            "ability_windows": 80,
+            "ability_plays": 24,
+        },
+        "outcomes": outcomes,
+    }
+    txt = EvalResult(data=data).format_text()
+    # Win-rate primary, W-L format, no win-rate CI, Estimated Elo for reference only with "may differ"
+    assert txt.index("Meta Win Rate:") < txt.index("Estimated Elo:")
+    assert "5W–3L" in txt
+    assert "2W–2L" in txt
+    assert "3W–1L" in txt
+    assert "58.7%" not in txt and "15.0%" not in txt
+    assert "[for reference only]" in txt
+    assert "may differ" in txt
+    assert "Reference Elo" not in txt
+
+    html = build_report_html(data, tmp_path)
+    # No KPI subtitles, no flavor card-sub captions, W-L records, clear Crown Margin + Heatmap + Page 2 cards
+    assert 'class="kpi-sub' not in html
+    assert 'class="card-sub' not in html
+    assert "FOR REFERENCE" in html
+    assert "2W–2L" in html and "3W–1L" in html
+    assert "[15.0–85.0%]" not in html
+    assert "◀ Lost" in html and "Won ▶" in html
+    assert "Your Deck ↓" in html and "Opponent Bot →" in html
+    assert "Win Rate vs. Opponent's Deck" in html
+    assert "Game Phase &amp; Telemetry" in html
+    assert "Per-Decision Wall Time" in html
+
 
