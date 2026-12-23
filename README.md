@@ -7,7 +7,7 @@
 ## Key Features
 
 - **Diagnostic checks** (`towerbench test`): Verifies interface compliance, action-mask legality, seat symmetry, card/Evolution/Champion-ability handling, state-reset hygiene, fair-play boundary, and decision latency before committing compute to training or evaluation.
-- **Local evaluation** (`towerbench eval`): Evaluates a bot as a **Specialist** (on a user-supplied deck) or a **Generalist** (across a top-ladder meta deck pool) against a configurable pool of reference opponents, producing an Unofficial ELO Estimate.
+- **Local evaluation** (`towerbench eval`): Evaluates a bot as a **Specialist** (on a user-supplied deck) or a **Generalist** (across a top-ladder meta deck pool) against a configurable pool of frozen reference opponents, reporting Meta Win Rate, head-to-head W–L records, and a reference Estimated Elo.
 - **Metrics:** Outputs structured JSON metrics, interactive HTML/PDF analytics dashboards, and JSONL failure replays for diagnosing mistakes and training better models.
 - **Programmable Python SDK** (`import towerbench as tb`): Integrates directly into training loops (W&B / TensorBoard logging with fixed seeds for smoother Elo curves) and automated keep-or-revert experiment loops (machine-readable JSON output and deterministic exit codes).
 
@@ -74,21 +74,25 @@ towerbench eval --bot my_bot:make --deck ./my_deck.json --budget standard
 Example terminal summary (illustrative 180-game `--budget standard` run):
 
 ```text
-TowerBench Eval [Unofficial ELO Estimate] — snapshot 17.456.261213-20261219
-Mode: Generalist (20 meta decks) | Level 11 (cards & towers) | Games: 180 paired | Opponents: golemsmash-v1, crrl-ppo-724m-v1, royalefish-general-12m-v424k-r2
+TowerBench Local Eval — snapshot 17.456.261213-20261221
+Mode: Generalist (20 meta decks) | Level 11 (cards & towers) | Games: 180 clean (101W–79L)
 
-  Estimated Elo:    1334 ± 52   (95% CI: 1282 .. 1386)
-  Meta Win Rate:    56.8% (95% CI: 49.4% .. 63.9%)
+  Meta Win Rate:    56.8%   (101W–79L across 3 reference opponents)
+
+  Head-to-Head vs Reference Opponents:
+    vs golemsmash-v1                     16W–44L     26.7%
+    vs crrl-ppo-724m-v1                  34W–26L     56.7%
+    vs royalefish-general-12m-v424k-r2   51W–9L      85.0%
+
+  Estimated Elo:    ~1334   (95% CI: 1282 .. 1386)  [for reference only]
+    Local fixed-reference Elo & CIs may differ from the live leaderboard as the roster and game counts evolve.
+
   Latency (p50):    24.6 ms overall | 27.1 ms non-WAIT | 0 hangs (>3.0s)
-
-  vs golemsmash-v1                        16.0 / 60   ( 26.7%)
-  vs crrl-ppo-724m-v1                     34.0 / 60   ( 56.7%)
-  vs royalefish-general-12m-v424k-r2      51.0 / 60   ( 85.0%)
 
 Saved ./tb_report/summary.json, ./tb_report/diagnostics.txt, ./tb_report/report.html, ./tb_report/report.pdf, 5 JSONL replays in ./tb_report/replays/
 ```
 
-All local reports, charts, and JSON outputs are tagged **`Unofficial ELO Estimate`**. With `--plots`, the toolkit writes a self-contained `report.html` dashboard, print-ready `report.pdf`, and PNG charts.
+Local evaluations prioritize **Meta Win Rate** and **head-to-head W–L records** against frozen reference checkpoints, with **Estimated Elo & 95% CI** reported for reference only. With `--plots`, the toolkit writes a self-contained `report.html` dashboard, print-ready 2-page `report.pdf`, and PNG charts.
 
 
 ## Python SDK

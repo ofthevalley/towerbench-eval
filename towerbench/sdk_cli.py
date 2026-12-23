@@ -162,7 +162,7 @@ def add_sdk_subcommands(sub) -> None:
     p_test.add_argument("--quiet", action="store_true")
     p_test.set_defaults(fn=cmd_test)
 
-    p_eval = sub.add_parser("eval", help="evaluate a bot as Specialist or Generalist for an Unofficial ELO Estimate")
+    p_eval = sub.add_parser("eval", help="evaluate a bot as Specialist or Generalist against reference opponents")
     p_eval.add_argument("--bot", required=True, help="bot factory in module:function syntax")
     p_eval.add_argument("--deck", default=None, help="specialist deck (crforge JSON, Supercell URL, or API JSON)")
     p_eval.add_argument("--budget", choices=list(sdk.BUDGET_GAMES), default="standard",
