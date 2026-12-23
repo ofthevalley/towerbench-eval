@@ -117,7 +117,7 @@ def _fmt_ms(val: float | None) -> str:
     return f"{v:.2f} ms" if v < 1.0 else f"{v:.1f} ms"
 
 
-def _short_lbl(text: str, limit: int = 33) -> str:
+def _short_lbl(text: str, limit: int = 30) -> str:
     return text if len(text) <= limit else (text[: limit - 1] + "…")
 
 
@@ -491,7 +491,7 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
         bar_col = "#12805c" if wr >= 55.0 else ("#1f4fd6" if wr >= 35.0 else "#c9304a")
         opp_rows_html.append(f"""
         <tr>
-          <td class="mono opp-name">{_esc(oid)}</td>
+          <td class="mono opp-name" title="{_esc(oid)}">{_esc(oid).replace("-", "-<wbr>").replace("_", "_<wbr>")}</td>
           <td class="mono num">{relo_s}</td>
           <td class="mono num"><strong>{wl_str}</strong></td>
           <td>
@@ -862,7 +862,7 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
     border-radius: 999px;
     text-transform: uppercase;
   }}
-  .hero h1 {{ font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }}
+  .hero h1 {{ font-size: 22px; font-weight: 800; letter-spacing: -0.02em; overflow-wrap: anywhere; word-break: break-word; }}
   .hero-meta {{ font-size: 12px; color: #dbe5ff; display: flex; gap: 14px; flex-wrap: wrap; margin-top: 4px; }}
 
   /* Container */
@@ -905,19 +905,20 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
 
   /* Scoreboard Table */
   .table-wrap {{ overflow-x: auto; }}
-  table.score-table {{ width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 10px; }}
+  table.score-table {{ width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12.5px; margin-top: 10px; }}
   table.score-table th {{
     text-align: left; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
-    color: var(--muted); background: var(--surface-2); padding: 9px 12px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); white-space: nowrap;
+    color: var(--muted); background: var(--surface-2); padding: 9px 10px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+    white-space: normal; overflow-wrap: break-word; line-height: 1.25;
   }}
   table.score-table th.num, table.score-table td.num {{ text-align: right; }}
-  table.score-table td {{ padding: 9px 12px; border-bottom: 1px solid #efefe9; white-space: nowrap; color: var(--text); }}
+  table.score-table td {{ padding: 9px 10px; border-bottom: 1px solid #efefe9; white-space: nowrap; color: var(--text); vertical-align: middle; }}
   table.score-table tr:last-child td {{ border-bottom: none; }}
-  .opp-name {{ font-weight: 600; color: var(--navy); }}
-  .wr-cell {{ display: flex; align-items: center; gap: 10px; }}
-  .wr-bar-track {{ width: 72px; height: 7px; background: #e8ebf2; border-radius: 999px; overflow: hidden; flex-shrink: 0; }}
+  .opp-name {{ font-weight: 600; color: var(--navy); white-space: normal; overflow-wrap: anywhere; word-break: break-word; line-height: 1.3; }}
+  .wr-cell {{ display: flex; align-items: center; gap: 8px; min-width: 0; }}
+  .wr-bar-track {{ flex: 1 1 48px; max-width: 72px; min-width: 24px; height: 7px; background: #e8ebf2; border-radius: 999px; overflow: hidden; }}
   .wr-bar-fill {{ height: 100%; border-radius: 999px; }}
-  .wr-txt {{ font-size: 12px; }}
+  .wr-txt {{ font-size: 12px; flex-shrink: 0; }}
   .delta-pos {{ background: var(--green-soft); color: var(--green); padding: 2px 7px; border-radius: 6px; font-weight: 700; font-size: 11.5px; }}
   .delta-neg {{ background: var(--red-soft); color: var(--red); padding: 2px 7px; border-radius: 6px; font-weight: 700; font-size: 11.5px; }}
   .delta-neu {{ background: #eef1f6; color: var(--text-2); padding: 2px 7px; border-radius: 6px; font-weight: 700; font-size: 11.5px; }}
@@ -956,8 +957,8 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
   table.hm-table th.hm-opp-th {{ white-space: normal; overflow-wrap: anywhere; }}
   table.hm-table th.left {{ text-align: left; white-space: nowrap; }}
   table.hm-table th.hm-overall-th {{ border-left: 2px solid var(--navy); color: var(--navy); white-space: nowrap; }}
-  td.hm-deck {{ font-weight: 600; color: var(--text); padding: 5px 10px 5px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
-  td.hm-cell {{ text-align: center; padding: 5px 8px; border-radius: 6px; white-space: nowrap; }}
+  td.hm-deck {{ font-weight: 600; color: var(--text); padding: 5px 10px 5px 4px; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }}
+  td.hm-cell {{ text-align: center; padding: 5px 6px; border-radius: 6px; white-space: normal; overflow-wrap: break-word; line-height: 1.25; }}
   td.hm-overall {{ border-left: 2px solid var(--navy); border-top-left-radius: 2px; border-bottom-left-radius: 2px; }}
   td.hm-foot-label {{ font-weight: 800; color: var(--navy); border-top: 2px solid var(--navy); padding-top: 8px; }}
   td.hm-foot-cell {{ border-top: 2px solid var(--navy); border-top-left-radius: 2px; border-top-right-radius: 2px; }}
@@ -1005,9 +1006,9 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
   .mu-col h3 {{ font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 6px; }}
   .mu-col.good h3 {{ color: var(--green); }}
   .mu-col.bad h3 {{ color: var(--red); }}
-  .mu-row {{ display: flex; justify-content: space-between; align-items: center; padding: 5px 8px; border-radius: 6px; background: var(--surface-2); margin-bottom: 4px; font-size: 11.5px; }}
-  .mu-deck {{ font-weight: 600; color: var(--text); }}
-  .mu-stat {{ font-size: 11px; color: var(--text-2); }}
+  .mu-row {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; background: var(--surface-2); margin-bottom: 4px; font-size: 11.5px; }}
+  .mu-deck {{ font-weight: 600; color: var(--text); min-width: 0; overflow-wrap: anywhere; }}
+  .mu-stat {{ font-size: 11px; color: var(--text-2); flex-shrink: 0; white-space: nowrap; }}
   .phase-list {{ display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }}
   .phase-row {{ display: grid; grid-template-columns: 145px 1fr 108px; align-items: center; gap: 8px; font-size: 11.5px; }}
   .phase-lbl {{ font-weight: 600; color: var(--text); }}
@@ -1024,6 +1025,7 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
   @media print {{
     @page {{ size: letter; margin: 6mm; }}
     body {{ background: #ffffff; zoom: 0.85; }}
+    .table-wrap {{ overflow: visible; }}
     .hero {{ border-radius: 10px; padding: 12px 16px; }}
     .wrap {{ margin: 8px auto 0; padding: 0; gap: 8px; }}
     .card {{ box-shadow: none; break-inside: avoid; page-break-inside: avoid; padding: 10px 12px; }}
@@ -1091,11 +1093,19 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
       </div>
       <div class="table-wrap">
         <table class="score-table">
+          <colgroup>
+            <col style="width:34%">
+            <col style="width:9%">
+            <col style="width:14%">
+            <col style="width:19%">
+            <col style="width:12%">
+            <col style="width:12%">
+          </colgroup>
           <thead>
             <tr>
               <th>Opponent Bot</th>
               <th class="num">Ref Elo</th>
-              <th class="num">Record (W–L)</th>
+              <th class="num">Record</th>
               <th>Win Rate</th>
               <th class="num">Avg ΔCrowns</th>
               <th class="num">Avg Duration</th>
