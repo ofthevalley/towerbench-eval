@@ -22,4 +22,4 @@ towerbench = "towerbench.cli:main"
 include = ["towerbench*"]
 
 [tool.setuptools.package-data]
-towerbench = ["data/*.json", "data/vocabularies/*.json"]
+towerbench = ["data/*.json", "data/vocabularies/*.json", "bots/refs/_planc/assets/*"]

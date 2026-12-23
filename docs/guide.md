@@ -178,9 +178,21 @@ towerbench compare --candidate ./cand.json --baseline ./best.json --json -
 
 ---
 
-## Selecting Custom Opponents
+## Selecting Reference & Custom Opponents
 
-- **Calibrated subset:** `--opponents golemsmash-v1,crrl-ppo-724m-v1` (or `--opponents onnx` when PyTorch is not installed). Local calibration works on any subset of reference opponents.
+Inspect the active snapshot's reference opponents, Elo anchors, availability status (`active` / `withdrawn`), and local cache state with:
+
+```bash
+towerbench opponents
+```
+
+- **Presets (`--opponents`):**
+  - `auto` *(default)*: balanced 3-bot bracket across active runnable opponents in `latest.json`
+  - `top` / `mid` / `entry`: top, middle, or entry-tier 3-bot bracket by Elo
+  - `onnx`: ONNX-only opponents (works when PyTorch is not installed)
+  - `all`: all active runnable opponents in the snapshot
+- **Explicit subset:** `--opponents golemsmash-v1,kylmaro-u280` pins exact opponents for deterministic comparisons. Local calibration works on any subset of reference opponents.
+- **Withdrawn / 404 fallback:** Snapshots check upstream weight URLs daily and mark definitively gone (`404`/`410`) releases as `withdrawn`. If a preset opponent fails to download at runtime (and isn't already cached locally), `towerbench eval` warns and automatically substitutes the nearest-Elo active opponent instead of failing.
 - **Custom local opponent:** `--opponent my_bot:make_prev` runs direct seat-swapped games against a previous checkpoint or any user-supplied bot.
 - **Local weight cache:** Pass `--weights-dir /path/to/weights` to load pre-downloaded reference weights without network access (pair with `--offline`).
 

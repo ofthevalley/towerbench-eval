@@ -520,3 +520,88 @@ def test_win_rate_primary_cli_and_pdf_report(tmp_path):
     assert "Per-Decision Wall Time" in html
 
 
+def test_dynamic_opponent_presets_and_404_fallback(tmp_path, monkeypatch, capsys):
+    import urllib.error
+    from towerbench import sdk as SDK
+    from towerbench import sdk_cli as CLI
+
+    refs = [
+        {
+            "id": "bot-top", "default": True, "status": "active", "runtime": "onnxruntime",
+            "adapter": "towerbench.bots.refs.golemsmash_v1:make", "snapshot_elo": 1540.0,
+            "weights_url": "https://example.invalid/top.onnx",
+        },
+        {
+            "id": "bot-upper", "default": True, "status": "active", "runtime": "torch",
+            "adapter": "towerbench.bots.refs.planc_entity:make_u280", "snapshot_elo": 1415.0,
+            "weights_url": "https://example.invalid/upper.pt",
+        },
+        {
+            "id": "bot-mid-backup", "default": False, "status": "active", "runtime": "torch",
+            "adapter": "towerbench.bots.refs.planc_entity:make_entityv2", "snapshot_elo": 1380.0,
+            "weights_url": "https://example.invalid/mid.pt",
+        },
+        {
+            "id": "bot-withdrawn", "default": True, "status": "withdrawn", "runtime": "torch",
+            "adapter": "towerbench.bots.refs.crrl_ppo_724m:make", "snapshot_elo": 1315.0,
+            "weights_url": "https://example.invalid/gone.pt",
+        },
+        {
+            "id": "bot-future-arch", "default": False, "status": "active", "runtime": "torch",
+            "adapter": "towerbench.bots.refs.not_installed_yet:make", "snapshot_elo": 1200.0,
+            "weights_url": "https://example.invalid/future.pt",
+        },
+        {
+            "id": "bot-low", "default": True, "status": "active", "runtime": "torch",
+            "adapter": "towerbench.bots.refs.royalefish_12m:make", "snapshot_elo": 1114.0,
+            "weights_url": "https://example.invalid/low.pt",
+        },
+    ]
+
+    # 1. Preset selection skips withdrawn & unimportable adapters
+    auto_sel, auto_warns = REF.select_reference_opponents(refs, "auto", cache_dir=tmp_path)
+    assert [r["id"] for r in auto_sel] == ["bot-top", "bot-upper", "bot-low"]
+    assert any("bot-withdrawn" in w for w in auto_warns)
+
+    onnx_sel, _ = REF.select_reference_opponents(refs, "onnx", cache_dir=tmp_path)
+    assert [r["id"] for r in onnx_sel] == ["bot-top"]
+
+    top_sel, _ = REF.select_reference_opponents(refs, "top", cache_dir=tmp_path)
+    assert [r["id"] for r in top_sel] == ["bot-top", "bot-upper", "bot-mid-backup"]
+
+    entry_sel, _ = REF.select_reference_opponents(refs, "entry", cache_dir=tmp_path)
+    assert [r["id"] for r in entry_sel] == ["bot-upper", "bot-mid-backup", "bot-low"]
+
+    # 2. Client-side 404 fallback substitutes nearest-Elo active opponent (`bot-mid-backup` for `bot-upper`)
+    ev = SDK.Evaluator.__new__(SDK.Evaluator)
+    ev.tables = tmp_path
+    ev.cache_dir = tmp_path
+    ev.weights_dir = None
+    ev.offline = False
+    ev.opponent_warnings = []
+    ev.resolved = REF.ResolvedSnapshot(
+        data={"snapshot_id": "test", "reference_opponents": refs},
+        source="cache",
+    )
+
+    def _fake_builder(spec, **kwargs):
+        if spec["id"] == "bot-upper":
+            raise urllib.error.HTTPError(spec["weights_url"], 404, "Not Found", {}, None)
+        return {"id": spec["id"], "bot": object()}
+
+    monkeypatch.setattr(SDK, "build_reference_roster_entry", _fake_builder)
+    entries = ev._init_opponents("auto")
+    assert [e["id"] for e in entries] == ["bot-top", "bot-mid-backup", "bot-low"]
+    assert any("substituted 'bot-mid-backup'" in w for w in ev.opponent_warnings)
+
+    # 3. `towerbench opponents --offline --json -` works cleanly against bundled fallback snapshot
+    monkeypatch.setenv("TOWERBENCH_CACHE_DIR", str(tmp_path / "empty_cache"))
+    rc = CLI.main(["opponents", "--offline", "--json", "-"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    ids = {r["id"]: r for r in payload["opponents"]}
+    assert "kylmaro-u280" in ids and ids["kylmaro-u280"]["status"] == "active"
+    assert "crrl-ppo-724m-v1" in ids and ids["crrl-ppo-724m-v1"]["status"] == "withdrawn"
+
+
+

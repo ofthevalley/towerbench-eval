@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib
+import inspect
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,8 @@ def build_reference_roster_entry(
     adapter = str(ref_spec["adapter"])
     mod_name, _, fn_name = adapter.partition(":")
     factory = getattr(importlib.import_module(mod_name), fn_name)
+    sig = inspect.signature(factory)
+    accepts_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
 
     kwargs: dict[str, Any] = {
         "weights_url": ref_spec["weights_url"],
@@ -26,6 +29,10 @@ def build_reference_roster_entry(
         "weights_dir": weights_dir,
         "offline": offline,
     }
+    if ref_spec.get("fallback_urls") and (accepts_varkw or "fallback_urls" in sig.parameters):
+        kwargs["fallback_urls"] = tuple(ref_spec["fallback_urls"])
+    if ref_spec.get("id") and (accepts_varkw or "ref_id" in sig.parameters):
+        kwargs["ref_id"] = str(ref_spec["id"])
     if ref_spec.get("source_url"):
         kwargs["source_url"] = ref_spec["source_url"]
     if ref_spec.get("source_sha256"):

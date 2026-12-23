@@ -1,0 +1,3 @@
+F_SPELL_OWN = 14
+N_ENT_F = 18
+N_FLOAT = 18

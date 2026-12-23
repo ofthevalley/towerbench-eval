@@ -115,13 +115,23 @@ For paired checkpoint comparisons (`compare()`, `head_to_head()`), `--json` pipe
 
 ## Reference Opponents
 
-**No bundled weights.** Reference weights are downloaded on demand directly from each original author's Hugging Face or GitHub repository (pass `--weights-dir` for pre-downloaded local weights). Run `towerbench snapshots` to inspect the active snapshot's opponents:
+**No bundled weights.** Reference weights are downloaded on demand directly from each original author's Hugging Face or GitHub repository (pass `--weights-dir` for pre-downloaded local weights). Run `towerbench opponents` to inspect the active snapshot's opponents, Elo anchors, availability status, and local cache state:
 
-| Reference Opponent | Default | # Params | Mean CPU Latency | Runtime | License |
-|---|:---:|---:|---:|---|---|
-| **`golemsmash-v1`** | Yes | 8.5M | 11.9 ms | ONNX | MIT |
-| **`crrl-ppo-724m-v1`** | Yes | 35.4M | 48.2 ms | PyTorch | MIT |
-| **`royalefish-general-12m-v424k-r2`** | Yes | 12.8M | 8.7 ms | PyTorch | Apache-2.0 |
+| Reference Opponent | Default | # Params | Runtime | License |
+|---|:---:|---:|---|---|
+| **`golemsmash-v1`** | Yes | 8.5M | ONNX | MIT |
+| **`kylmaro-u280`** | Yes | 13.3M | PyTorch | MIT |
+| **`kylmaro-entityv2`** | Optional | 13.3M | PyTorch | MIT |
+| **`royalefish-general-12m-v424k-r2`** | Yes | 12.8M | PyTorch | Apache-2.0 |
+
+Pass `--opponents` to choose a preset or explicit list:
+- `auto` *(default)*: balanced 3-bot bracket across active runnable opponents in the current snapshot
+- `top` / `mid` / `entry`: top, middle, or entry-tier 3-bot bracket by Elo
+- `onnx`: ONNX-only opponents (no PyTorch required)
+- `all`: all active runnable opponents in the snapshot
+- Comma-separated IDs (e.g. `--opponents golemsmash-v1,kylmaro-u280`) for fixed reproducibility
+
+If an upstream weight URL is withdrawn (`404`/`410`) or fails to download at runtime (and isn't already in your local cache), `towerbench eval` automatically substitutes the nearest-Elo active opponent instead of crashing.
 
 
 ## Documentation

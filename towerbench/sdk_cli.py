@@ -127,6 +127,30 @@ def cmd_decks(a) -> int:
     return 0
 
 
+def cmd_opponents(a) -> int:
+    info = sdk.list_opponents(
+        snapshot=a.snapshot,
+        tables=a.tables,
+        weights_dir=a.weights_dir,
+        offline=a.offline,
+    )
+    if a.json == "-":
+        _emit_json(info, "-")
+        return 0
+    if a.json:
+        _emit_json(info, a.json)
+    if not a.quiet:
+        print(f"TowerBench Reference Opponents — snapshot {info['snapshot_id']} (source: {info['source']})")
+        print(f"  {'ID':<34s} {'Elo':>5s}  {'Runtime':<11s}  {'Status':<9s}  {'Default':<7s}  {'Cached'}")
+        for r in info["opponents"]:
+            elo_s = f"{float(r['snapshot_elo']):.0f}" if r.get("snapshot_elo") is not None else "—"
+            def_s = "yes" if r.get("default") else "no"
+            cac_s = "yes" if r.get("cached") else "no"
+            note = f"  ({r['unavailable_reason']})" if (not r["runnable"] and r["status"] != "withdrawn") else ""
+            print(f"  {r['id']:<34s} {elo_s:>5s}  {str(r.get('runtime') or ''):<11s}  {r['status']:<9s}  {def_s:<7s}  {cac_s}{note}")
+    return 0
+
+
 def cmd_snapshots(a) -> int:
     info = sdk.list_snapshots(offline=a.offline)
     if a.json == "-":
@@ -168,7 +192,8 @@ def add_sdk_subcommands(sub) -> None:
     p_eval.add_argument("--budget", choices=list(sdk.BUDGET_GAMES), default="standard",
                         help="preset game count: fast (60), standard (180), thorough (600)")
     p_eval.add_argument("--games", type=int, default=None, help="exact game count override (takes precedence over --budget)")
-    p_eval.add_argument("--opponents", default="default", help="default | onnx | all | comma-separated reference IDs")
+    p_eval.add_argument("--opponents", default="auto",
+                        help="auto | top | mid | entry | onnx | all | comma-separated reference IDs")
     p_eval.add_argument("--opponent", default=None, help="custom local opponent factory (module:function) for head-to-head")
     p_eval.add_argument("--seed", type=int, default=42)
     p_eval.add_argument("--snapshot", default="auto", help="auto | <game_data> | <snapshot_id> | path/to/snapshot.json")
@@ -205,6 +230,15 @@ def add_sdk_subcommands(sub) -> None:
     p_decks.add_argument("--json", default=None)
     p_decks.add_argument("--quiet", action="store_true")
     p_decks.set_defaults(fn=cmd_decks)
+
+    p_opps = sub.add_parser("opponents", help="list reference opponents in the active snapshot with Elo, status, and cache state")
+    p_opps.add_argument("--snapshot", default="auto")
+    p_opps.add_argument("--tables", default=None)
+    p_opps.add_argument("--weights-dir", default=None)
+    p_opps.add_argument("--offline", action="store_true")
+    p_opps.add_argument("--json", default=None)
+    p_opps.add_argument("--quiet", action="store_true")
+    p_opps.set_defaults(fn=cmd_opponents)
 
     p_snaps = sub.add_parser("snapshots", help="list available active and frozen TowerBench editions")
     p_snaps.add_argument("--offline", action="store_true")

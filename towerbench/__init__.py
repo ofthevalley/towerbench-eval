@@ -37,6 +37,7 @@ from .sdk import (
     compare,
     head_to_head,
     list_decks,
+    list_opponents,
     list_snapshots,
     test,
 )
@@ -83,6 +84,7 @@ __all__ = [
     "compare",
     "head_to_head",
     "list_decks",
+    "list_opponents",
     "list_snapshots",
     "resolve_snapshot",
     "SnapshotVersionMismatchError",

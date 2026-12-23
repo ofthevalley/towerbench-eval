@@ -30,8 +30,10 @@ class CrRlPpo724mBot(SingleGameBot):
         self,
         tables: str | Path,
         *,
+        ref_id: str = "crrl-ppo-724m-v1",
         checkpoint: str | Path | None = None,
         weights_url: str = DEFAULT_WEIGHTS_URL,
+        fallback_urls: tuple[str, ...] = (),
         sha256: str | None = DEFAULT_WEIGHTS_SHA256,
         source_url: str = DEFAULT_SOURCE_URL,
         source_sha256: str | None = None,
@@ -46,14 +48,14 @@ class CrRlPpo724mBot(SingleGameBot):
             import torch
         except ImportError as exc:
             raise ImportError(
-                "PyTorch (`torch`) is required for reference opponent 'crrl-ppo-724m-v1'. "
+                f"PyTorch (`torch`) is required for reference opponent {ref_id!r}. "
                 "Install PyTorch or pass `--opponents onnx` to use ONNX-only references."
             ) from exc
 
         src_dir = ensure_source_archive(
             source_url,
             sha256=source_sha256,
-            ref_id="crrl-ppo-724m-v1",
+            ref_id=ref_id,
             subdir_name=f"src_{DEFAULT_SOURCE_COMMIT[:10]}",
             cache_dir=cache_dir,
             weights_dir=weights_dir,
@@ -66,8 +68,9 @@ class CrRlPpo724mBot(SingleGameBot):
         else:
             ckpt_path = ensure_artifact(
                 weights_url,
+                fallback_urls=fallback_urls,
                 sha256=sha256,
-                ref_id="crrl-ppo-724m-v1",
+                ref_id=ref_id,
                 filename="ppo_step724051358.pt",
                 cache_dir=cache_dir,
                 weights_dir=weights_dir,

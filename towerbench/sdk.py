@@ -330,6 +330,8 @@ class EvalResult:
             lines.append(f"  {d['frozen_notice']}")
         if d.get("version_mismatch_warning"):
             lines.append(f"  WARNING: {d['version_mismatch_warning']}")
+        for ow in d.get("opponent_warnings") or ():
+            lines.append(f"  Note: {ow}")
         if d.get("custom_deck_unadjusted_matchups"):
             lines.append("  Note: custom deck outside snapshot pool (deck counter-matchups unadjusted).")
         lines.append("")
@@ -442,7 +444,7 @@ class Evaluator:
         self,
         *,
         deck: Deck | str | Path | dict[str, Any] | None = None,
-        opponents: str | list[str] | dict[str, Any] = "default",
+        opponents: str | list[str] | dict[str, Any] = "auto",
         budget: str = "standard",
         games: int | None = None,
         seed: int = 42,
@@ -510,7 +512,8 @@ class Evaluator:
             self.matched_pool_slug = self._deck_canon_to_slug.get(self.user_deck.canonical_key())
             self.pool["__user_deck__"] = self.user_deck.to_pool_entry("__user_deck__")
 
-        # Resolve and cache opponent roster entries once
+        # Resolve and cache opponent roster entries once (with graceful fallback on withdrawn/404 models)
+        self.opponent_warnings: list[str] = []
         self.opponent_entries: list[dict[str, Any]] = self._init_opponents(opponents)
         self.opponent_ids: list[str] = [e["id"] for e in self.opponent_entries]
         self._schedule_specs: list[GameSpec] = self._build_schedule()
@@ -521,13 +524,20 @@ class Evaluator:
 
         refs = self.resolved.reference_opponents
         selected_specs: list[dict[str, Any]] = []
+        is_preset = False
+        onnx_only = False
         if isinstance(opponents, str):
-            if opponents == "default":
-                selected_specs = [r for r in refs if r.get("default", False)]
-            elif opponents == "onnx":
-                selected_specs = [r for r in refs if r.get("runtime") == "onnxruntime"]
-            elif opponents == "all":
-                selected_specs = list(refs)
+            sel_low = opponents.strip().lower()
+            if sel_low in REF.OPPONENT_PRESETS:
+                is_preset = True
+                onnx_only = (sel_low == "onnx")
+                selected_specs, sel_warns = REF.select_reference_opponents(
+                    refs,
+                    sel_low,
+                    cache_dir=self.cache_dir,
+                    weights_dir=self.weights_dir,
+                )
+                self.opponent_warnings.extend(sel_warns)
             else:
                 wanted = [x.strip() for x in opponents.split(",") if x.strip()]
                 by_id = {r["id"]: r for r in refs}
@@ -551,17 +561,68 @@ class Evaluator:
                     raise KeyError(f"unknown opponent {item!r}")
 
         if not selected_specs:
-            raise ValueError(f"no opponents matched {opponents!r}")
+            raise ValueError(f"no runnable opponents matched {opponents!r}")
 
         entries: list[dict[str, Any]] = []
+        tried_ids: set[str] = {str(s["id"]) for s in selected_specs if "id" in s}
+        loaded_ids: set[str] = set()
+        load_errors: list[str] = []
+
         for spec in selected_specs:
             if "_custom_bot" in spec:
                 entries.append({"id": spec["_custom_id"], "bot": spec["_custom_bot"]})
-            else:
-                entries.append(build_reference_roster_entry(
-                    spec, tables=self.tables, cache_dir=self.cache_dir,
-                    weights_dir=self.weights_dir, offline=self.offline,
-                ))
+                continue
+            try:
+                entry = build_reference_roster_entry(
+                    spec,
+                    tables=self.tables,
+                    cache_dir=self.cache_dir,
+                    weights_dir=self.weights_dir,
+                    offline=self.offline,
+                )
+                entries.append(entry)
+                loaded_ids.add(str(spec["id"]))
+                continue
+            except Exception as exc:
+                if not is_preset:
+                    raise
+                err_msg = f"{type(exc).__name__}: {exc}"
+                load_errors.append(f"{spec['id']}: {err_msg}")
+                # Gracefully substitute nearest-Elo active runnable opponent from snapshot
+                substituted = False
+                for cand in REF.nearest_fallback_candidates(
+                    refs,
+                    spec,
+                    excluded_ids=tried_ids | loaded_ids,
+                    onnx_only=onnx_only,
+                    cache_dir=self.cache_dir,
+                    weights_dir=self.weights_dir,
+                ):
+                    tried_ids.add(str(cand["id"]))
+                    try:
+                        sub_entry = build_reference_roster_entry(
+                            cand,
+                            tables=self.tables,
+                            cache_dir=self.cache_dir,
+                            weights_dir=self.weights_dir,
+                            offline=self.offline,
+                        )
+                        entries.append(sub_entry)
+                        loaded_ids.add(str(cand["id"]))
+                        self.opponent_warnings.append(
+                            f"Opponent {spec['id']!r} unavailable ({err_msg}); substituted {cand['id']!r}."
+                        )
+                        substituted = True
+                        break
+                    except Exception as sub_exc:
+                        load_errors.append(f"{cand['id']}: {type(sub_exc).__name__}: {sub_exc}")
+                if not substituted:
+                    self.opponent_warnings.append(f"Skipped unavailable opponent {spec['id']!r} ({err_msg}).")
+
+        if not entries:
+            raise RuntimeError(
+                f"failed to load any reference opponents for {opponents!r}: {'; '.join(load_errors)}"
+            )
         return entries
 
     def _build_schedule(self) -> list[GameSpec]:
@@ -677,6 +738,7 @@ class Evaluator:
             "decision_ticks": R.DECISION_TICKS,
             "frozen_notice": self.resolved.frozen_notice,
             "version_mismatch_warning": self.resolved.version_mismatch_warning,
+            "opponent_warnings": list(self.opponent_warnings),
             "seed": self.seed,
             "games_scheduled": len(self._schedule_specs),
             "opponents": list(self.opponent_ids),
@@ -912,6 +974,46 @@ def list_decks(
     """Return the exact decks and meta weights of the resolved TowerBench snapshot."""
     resolved = REF.resolve_snapshot(snapshot=snapshot, tables=tables, offline=offline, allow_mismatch=True)
     return list(resolved.decks)
+
+
+def list_opponents(
+    *,
+    snapshot: str = "auto",
+    tables: str | Path | None = None,
+    cache_dir: Path | None = None,
+    weights_dir: str | Path | None = None,
+    offline: bool = False,
+) -> dict[str, Any]:
+    """Return reference opponents in the resolved TowerBench snapshot with availability & cache status."""
+    resolved = REF.resolve_snapshot(
+        snapshot=snapshot, tables=tables, offline=offline, allow_mismatch=True, cache_dir=cache_dir
+    )
+    rows: list[dict[str, Any]] = []
+    for r in sorted(
+        resolved.reference_opponents,
+        key=lambda x: float(x.get("snapshot_elo") or 0.0),
+        reverse=True,
+    ):
+        runnable, reason = REF.is_reference_runnable(
+            r, allow_withdrawn=False, cache_dir=cache_dir, weights_dir=weights_dir
+        )
+        rows.append({
+            "id": r["id"],
+            "snapshot_elo": r.get("snapshot_elo"),
+            "runtime": r.get("runtime"),
+            "license": r.get("license"),
+            "default": bool(r.get("default", False)),
+            "status": str(r.get("status") or "active"),
+            "cached": REF.is_reference_cached(r, cache_dir=cache_dir, weights_dir=weights_dir),
+            "runnable": runnable,
+            "unavailable_reason": reason,
+        })
+    return {
+        "snapshot_id": resolved.snapshot_id,
+        "game_data": resolved.game_data,
+        "source": resolved.source,
+        "opponents": rows,
+    }
 
 
 def list_snapshots(*, offline: bool = False) -> dict[str, Any]:

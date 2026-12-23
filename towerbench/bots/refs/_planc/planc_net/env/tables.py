@@ -1,0 +1,2 @@
+STAT_COLS = ('known', 'is_character', 'is_building', 'is_projectile', 'is_area', 'hp', 'shield', 'damage', 'dps', 'hit_speed', 'range', 'melee', 'speed', 'proj_speed', 'sight', 'hits_ground', 'hits_air', 'only_buildings', 'splash', 'flying', 'mass', 'collision', 'deploy', 'lifetime', 'duration', 'radius', 'spawner', 'spawn_n', 'death_spawn', 'tower_dmg', 'pushback', 'buff', 'multi', 'ramp', 'kamikaze', 'ability', 'load_time')
+N_STAT = 37

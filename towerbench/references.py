@@ -475,6 +475,7 @@ def list_snapshots(*, base_urls: tuple[str, ...] = DEFAULT_SNAPSHOT_BASE_URLS,
 def ensure_artifact(
     url: str,
     *,
+    fallback_urls: tuple[str, ...] | list[str] = (),
     sha256: str | None = None,
     ref_id: str,
     filename: str | None = None,
@@ -510,24 +511,29 @@ def ensure_artifact(
             f"reference artifact {fname!r} for {ref_id!r} not found in cache ({dest}) while --offline is set"
         )
 
-    # 3. Download directly from original author's URL atomically
+    # 3. Download directly from primary URL (then any fallback URLs) atomically
     dest.parent.mkdir(parents=True, exist_ok=True)
-    req = urllib.request.Request(url, headers={"User-Agent": "towerbench-eval"})
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{fname}.", suffix=".tmp", dir=str(dest.parent))
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "wb") as out_f, urllib.request.urlopen(req, timeout=timeout_s) as resp:
-            shutil.copyfileobj(resp, out_f, length=1 << 20)
-        if sha256:
-            got = sha256_file(tmp_path)
-            if got != sha256:
-                raise ValueError(f"SHA-256 mismatch downloading {url}: got {got}, expected {sha256}")
-        tmp_path.replace(dest)
-    except Exception:
-        if tmp_path.exists():
-            tmp_path.unlink()
-        raise
-    return dest
+    candidates = [url, *[u for u in fallback_urls if u and u != url]]
+    last_exc: Exception | None = None
+    for cand_url in candidates:
+        req = urllib.request.Request(cand_url, headers={"User-Agent": "towerbench-eval"})
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{fname}.", suffix=".tmp", dir=str(dest.parent))
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as out_f, urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                shutil.copyfileobj(resp, out_f, length=1 << 20)
+            if sha256:
+                got = sha256_file(tmp_path)
+                if got != sha256:
+                    raise ValueError(f"SHA-256 mismatch downloading {cand_url}: got {got}, expected {sha256}")
+            tmp_path.replace(dest)
+            return dest
+        except Exception as exc:
+            if tmp_path.exists():
+                tmp_path.unlink()
+            last_exc = exc
+    assert last_exc is not None
+    raise last_exc
 
 
 def ensure_source_archive(
@@ -566,3 +572,160 @@ def ensure_source_archive(
     marker.write_text(sha256 or "ok", encoding="utf-8")
     entries = [p for p in extract_root.iterdir() if p.is_dir()]
     return entries[0] if len(entries) == 1 else extract_root
+
+
+# ------------------------------------------------------------------
+# Dynamic opponent pool availability, presets, and fallback selection
+# ------------------------------------------------------------------
+OPPONENT_PRESETS = ("auto", "default", "top", "mid", "entry", "onnx", "all")
+
+
+def is_reference_cached(
+    ref_spec: dict[str, Any],
+    *,
+    cache_dir: Path | None = None,
+    weights_dir: str | Path | None = None,
+) -> bool:
+    """Return True if the reference opponent's weight file is already present locally."""
+    url = str(ref_spec.get("weights_url") or "")
+    ref_id = str(ref_spec.get("id") or "")
+    if not url or not ref_id:
+        return False
+    fname = Path(urllib.request.url2pathname(url.split("?", 1)[0])).name or "artifact.bin"
+    if weights_dir is not None:
+        wdir = Path(weights_dir)
+        for cand in (wdir / ref_id / fname, wdir / fname):
+            if cand.exists():
+                return True
+    cdir = cache_dir or default_cache_dir()
+    return (cdir / "models" / ref_id / fname).exists()
+
+
+def is_reference_runnable(
+    ref_spec: dict[str, Any],
+    *,
+    allow_withdrawn: bool = False,
+    cache_dir: Path | None = None,
+    weights_dir: str | Path | None = None,
+) -> tuple[bool, str | None]:
+    """Check whether a snapshot reference opponent can run in this local Python environment."""
+    import importlib.util
+
+    status = str(ref_spec.get("status") or "active").lower()
+    if status == "withdrawn" and not allow_withdrawn:
+        return False, "withdrawn upstream"
+    if status == "withdrawn" and allow_withdrawn and not is_reference_cached(
+        ref_spec, cache_dir=cache_dir, weights_dir=weights_dir
+    ):
+        return False, "withdrawn upstream and not in local cache"
+
+    adapter = str(ref_spec.get("adapter") or "")
+    mod_name = adapter.partition(":")[0]
+    if not mod_name:
+        return False, "missing adapter spec"
+    try:
+        if importlib.util.find_spec(mod_name) is None:
+            return False, f"adapter {mod_name!r} unavailable (upgrade towerbench-eval)"
+    except (ModuleNotFoundError, ValueError):
+        return False, f"adapter {mod_name!r} unavailable (upgrade towerbench-eval)"
+
+    runtime = str(ref_spec.get("runtime") or "").lower()
+    if runtime == "torch":
+        if importlib.util.find_spec("torch") is None:
+            return False, "PyTorch (`torch`) not installed"
+    elif runtime == "onnxruntime":
+        if importlib.util.find_spec("onnxruntime") is None:
+            return False, "`onnxruntime` not installed"
+    return True, None
+
+
+def _pick_balanced_bracket(candidates: list[dict[str, Any]], k: int = 3) -> list[dict[str, Any]]:
+    """Pick up to ``k`` opponents evenly spanning the Elo range of ``candidates``."""
+    ordered = sorted(candidates, key=lambda r: float(r.get("snapshot_elo") or 1200.0), reverse=True)
+    if len(ordered) <= k:
+        return ordered
+    # Prefer entries explicitly marked default=True first; fill evenly across Elo tiers if needed
+    defaults = [r for r in ordered if r.get("default", False)]
+    if len(defaults) >= k:
+        return defaults[:k]
+    chosen = list(defaults)
+    chosen_ids = {r["id"] for r in chosen}
+    # Evenly spaced target indices across ordered ladder
+    target_idxs = [round(i * (len(ordered) - 1) / max(k - 1, 1)) for i in range(k)]
+    for idx in target_idxs:
+        if len(chosen) >= k:
+            break
+        cand = ordered[idx]
+        if cand["id"] not in chosen_ids:
+            chosen.append(cand)
+            chosen_ids.add(cand["id"])
+    for cand in ordered:
+        if len(chosen) >= k:
+            break
+        if cand["id"] not in chosen_ids:
+            chosen.append(cand)
+            chosen_ids.add(cand["id"])
+    chosen.sort(key=lambda r: float(r.get("snapshot_elo") or 1200.0), reverse=True)
+    return chosen
+
+
+def select_reference_opponents(
+    refs: list[dict[str, Any]],
+    selector: str = "auto",
+    *,
+    cache_dir: Path | None = None,
+    weights_dir: str | Path | None = None,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Resolve an opponent preset (``auto|default|top|mid|entry|onnx|all``) into runnable reference specs."""
+    sel = (selector or "auto").strip().lower()
+    warnings: list[str] = []
+    runnable: list[dict[str, Any]] = []
+    for r in refs:
+        ok, reason = is_reference_runnable(r, allow_withdrawn=False, cache_dir=cache_dir, weights_dir=weights_dir)
+        if ok:
+            runnable.append(r)
+        elif r.get("default", False) and sel in ("auto", "default"):
+            warnings.append(f"Skipped default opponent {r['id']!r}: {reason}.")
+
+    ordered = sorted(runnable, key=lambda r: float(r.get("snapshot_elo") or 1200.0), reverse=True)
+    if sel in ("auto", "default"):
+        return _pick_balanced_bracket(ordered, k=3), warnings
+    if sel == "top":
+        return ordered[:3], warnings
+    if sel == "mid":
+        if len(ordered) <= 3:
+            return ordered, warnings
+        mid = len(ordered) // 2
+        start = max(0, min(len(ordered) - 3, mid - 1))
+        return ordered[start : start + 3], warnings
+    if sel == "entry":
+        return ordered[-3:], warnings
+    if sel == "onnx":
+        return [r for r in ordered if str(r.get("runtime") or "").lower() == "onnxruntime"], warnings
+    if sel == "all":
+        return ordered, warnings
+    raise ValueError(f"unknown opponent preset {selector!r}; expected one of {OPPONENT_PRESETS}")
+
+
+def nearest_fallback_candidates(
+    refs: list[dict[str, Any]],
+    failed_spec: dict[str, Any],
+    *,
+    excluded_ids: set[str],
+    onnx_only: bool = False,
+    cache_dir: Path | None = None,
+    weights_dir: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    """Return active runnable substitutes ordered by proximity to ``failed_spec['snapshot_elo']``."""
+    target_elo = float(failed_spec.get("snapshot_elo") or 1200.0)
+    pool: list[dict[str, Any]] = []
+    for r in refs:
+        if r["id"] in excluded_ids:
+            continue
+        if onnx_only and str(r.get("runtime") or "").lower() != "onnxruntime":
+            continue
+        ok, _ = is_reference_runnable(r, allow_withdrawn=False, cache_dir=cache_dir, weights_dir=weights_dir)
+        if ok:
+            pool.append(r)
+    pool.sort(key=lambda r: (abs(float(r.get("snapshot_elo") or 1200.0) - target_elo), -float(r.get("snapshot_elo") or 0.0)))
+    return pool

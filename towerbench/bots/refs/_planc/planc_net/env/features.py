@@ -1,0 +1,5 @@
+AB_EXT = 3
+FORM_EXT = 2
+N_HAND = 5
+N_SCAL = 15
+N_STATUS = 11

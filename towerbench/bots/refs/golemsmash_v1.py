@@ -83,7 +83,9 @@ class GolemSmashV1Bot(Bot):
         self,
         model_path: str | Path | None = None,
         *,
+        ref_id: str = "golemsmash-v1",
         weights_url: str = DEFAULT_URL,
+        fallback_urls: tuple[str, ...] = (),
         sha256: str | None = DEFAULT_SHA256,
         device: str = "cpu",
         temperature: float = 0.25,
@@ -99,8 +101,9 @@ class GolemSmashV1Bot(Bot):
         else:
             self.model_path = ensure_artifact(
                 weights_url,
+                fallback_urls=fallback_urls,
                 sha256=sha256,
-                ref_id="golemsmash-v1",
+                ref_id=ref_id,
                 filename="model.onnx",
                 cache_dir=cache_dir,
                 weights_dir=weights_dir,
