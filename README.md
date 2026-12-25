@@ -2,7 +2,7 @@
 
 `towerbench-eval` is a Python evaluation library and CLI for Clash Royale bots targeting the [`crforge`](https://github.com/voonhous/crforge) training environment. It provides standardized diagnostic tests, automated evaluation hooks, and calibrated Elo estimates on a top-ladder meta deck pool updated daily — built for training stronger models and/or running automated research loops. **All tests are performed locally, and no weights are uploaded to any server.**
 
-![TowerBench Eval dashboard preview](docs/dashboard_preview.png)
+![TowerBench Eval dashboard preview](https://raw.githubusercontent.com/ofthevalley/towerbench-eval/main/docs/dashboard_preview.png)
 
 ## Features
 
@@ -17,7 +17,9 @@
 Requires Python 3.11+ and a local [`crforge`](https://github.com/voonhous/crforge) build (`crforge-env` + game tables). PyTorch (`torch`) is also required if evaluating against PyTorch-based reference opponents.
 
 ```bash
-pip install git+https://github.com/ofthevalley/towerbench-eval.git
+pip install towerbench
+# Or install directly from GitHub:
+# pip install git+https://github.com/ofthevalley/towerbench-eval.git
 ```
 
 
@@ -25,7 +27,7 @@ pip install git+https://github.com/ofthevalley/towerbench-eval.git
 
 ### 1. Wrap a policy
 
-Stateless policies can wrap any `(obs, mask) -> action` callable directly (for stateful `tb.SingleGameBot`, GPU-batched `tb.Bot`, `tb.PublicLookahead`, or adapting models trained outside `crforge` with `tb.parse_obs` / `tb.snap_action` / `view.static_tables()` / `needs_fields = True`, see [`docs/guide.md`](docs/guide.md#adapting-non-crforge-models)):
+Stateless policies can wrap any `(obs, mask) -> action` callable directly (for stateful `tb.SingleGameBot`, GPU-batched `tb.Bot`, `tb.PublicLookahead`, or adapting models trained outside `crforge` with `tb.parse_obs` / `tb.snap_action` / `view.static_tables()` / `needs_fields = True`, see [`docs/guide.md`](https://github.com/ofthevalley/towerbench-eval/blob/main/docs/guide.md#adapting-non-crforge-models)):
 
 ```python
 # my_bot.py
@@ -110,16 +112,16 @@ for step in training_loop():
         wandb.log(res.metrics(), step=step)
 ```
 
-For paired checkpoint comparisons (`compare()`, `head_to_head()`), `--json` pipelines, `--deck` formats, custom opponents, and `tb.VocabRemap`, see [`docs/guide.md`](docs/guide.md).
+For paired checkpoint comparisons (`compare()`, `head_to_head()`), `--json` pipelines, `--deck` formats, custom opponents, and `tb.VocabRemap`, see [`docs/guide.md`](https://github.com/ofthevalley/towerbench-eval/blob/main/docs/guide.md).
 
 
 ## Reference Opponents
 
-**No bundled weights.** Reference weights are downloaded on demand directly from each originl author's Hugging Face or GitHub repository (pass `--weights-dir` for pre-downloaded local weights). Run `towerbench opponents` to inspect the active snapshot's opponents, Elo anchors, availability status, and local cache state:
+**No bundled weights.** Reference weights are downloaded on demand directly from each original author's Hugging Face or GitHub repository (pass `--weights-dir` for pre-downloaded local weights). Run `towerbench opponents` to inspect the active snapshot's opponents, Elo anchors, availability status, and local cache state:
 
 | Reference Opponent | Default | # Params | Runtime | License |
 |---|:---:|---:|---|---|
-| **`golemsmash-v1`** | Yes | 8.5M | ONNX | MIT |a
+| **`golemsmash-v1`** | Yes | 8.5M | ONNX | MIT |
 | **`kylmaro-u280`** | Yes | 13.3M | PyTorch | MIT |
 | **`kylmaro-entityv2`** | Optional | 13.3M | PyTorch | MIT |
 | **`royalefish-general-12m-v424k-r2`** | Yes | 12.8M | PyTorch | Apache-2.0 |
@@ -136,9 +138,9 @@ If an upstream weight URL is withdrawn (`404`/`410`) or fails to download at run
 
 ## Documentation
 
-- **[Environment & Evaluation Spec (`docs/spec.md`)](docs/spec.md)** — `crforge` simulation constants, observation/action schema, hardware & timing policy, and adapter rules
-- **[SDK, Decks & Research Loops (`docs/guide.md`)](docs/guide.md)** — stateful/batched bot interfaces, adapting non-`crforge` models (`parse_obs`, `snap_action`, `static_tables`, `needs_fields`, `--diagnostics`), W&B/TensorBoard metrics, `compare()` / `head_to_head()`, `--deck` formats, custom opponents, and `VocabRemap`
-- **[Snapshots & Version Compatibility (`docs/snapshots.md`)](docs/snapshots.md)** — `--snapshot auto`, pinned & frozen editions, and `--offline` mode
+- **[Environment & Evaluation Spec (`docs/spec.md`)](https://github.com/ofthevalley/towerbench-eval/blob/main/docs/spec.md)** — `crforge` simulation constants, observation/action schema, hardware & timing policy, and adapter rules
+- **[SDK, Decks & Research Loops (`docs/guide.md`)](https://github.com/ofthevalley/towerbench-eval/blob/main/docs/guide.md)** — stateful/batched bot interfaces, adapting non-`crforge` models (`parse_obs`, `snap_action`, `static_tables`, `needs_fields`, `--diagnostics`), W&B/TensorBoard metrics, `compare()` / `head_to_head()`, `--deck` formats, custom opponents, and `VocabRemap`
+- **[Snapshots & Version Compatibility (`docs/snapshots.md`)](https://github.com/ofthevalley/towerbench-eval/blob/main/docs/snapshots.md)** — `--snapshot auto`, pinned & frozen editions, and `--offline` mode
 - **[Statistical Methodology](https://ofthevalley.cc/blog/towerbench-eval/)** ([PDF](https://ofthevalley.cc/assets/papers/towerbench-eval.pdf)) — Bradley-Terry rating model and adaptive match scheduling
 
 

@@ -8,12 +8,39 @@ version = "0.2.0"
 description = "Local self-evaluation toolkit for Clash Royale AI training: diagnostics, benchmarks, calibrated Elo estimates, and visual analytics."
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "ofthevalley" }]
 requires-python = ">=3.11"
+keywords = [
+    "clash-royale",
+    "reinforcement-learning",
+    "benchmark",
+    "evaluation",
+    "crforge",
+    "elo",
+    "towerbench",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "numpy>=1.26",
     "onnxruntime>=1.17",
     "matplotlib>=3.8",
 ]
+
+[project.urls]
+Homepage = "https://ofthevalley.cc/towerbench/"
+Repository = "https://github.com/ofthevalley/towerbench-eval"
+Documentation = "https://github.com/ofthevalley/towerbench-eval/blob/main/docs/guide.md"
+Issues = "https://github.com/ofthevalley/towerbench-eval/issues"
 
 [project.scripts]
 towerbench = "towerbench.cli:main"
