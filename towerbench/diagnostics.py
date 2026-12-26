@@ -252,15 +252,21 @@ def build_diagnostic_analytics(
     if any(k in refusal_counts for k in ("NO_CHAMPION", "COOLDOWN", "NO_CHARGES", "NOT_CHAMPION", "ABILITY_DISABLED")):
         hints.append("Champion ability refusals — gate ability actions on mask[schema.ability(slot)] != 0.")
     if stalled_games > 0:
-        if run_refusals_total > 0:
+        has_stall_with_prior_rr = any((s.get("prior_run_refusals") or 0) > 0 for s in stall_samples)
+        if has_stall_with_prior_rr:
             hints.append(
                 "Mid/late-game 10-elixir stalls coincided with run-time refusals (20-tick delay) — "
                 "monitor obs.last_run_refusal (or own.plays.* via needs_fields=True) so shadow/tracker state never desyncs."
             )
+        elif stalled_to_end > 0:
+            hints.append(
+                "Mid/late-game 10-elixir stalls to game end detected (bot stopped acting while legal plays existed) — "
+                "check adapter state sync, coordinate/mask rejection fallbacks, or -1 sentinels via tb.parse_obs()."
+            )
         else:
             hints.append(
-                "Mid/late-game 10-elixir stalls detected (bot stopped acting while legal plays existed) — "
-                "check adapter state sync, coordinate/mask rejection fallbacks, or -1 sentinels via tb.parse_obs()."
+                f"Brief 10-elixir wait streaks (>=10s) occurred in {stalled_games} game(s), though the bot resumed playing before game end — "
+                "verify whether this is intentional patience or occasional WAIT-lock."
             )
     s0, s1 = seat_summary["seat0"], seat_summary["seat1"]
     if s0["mean_row"] is not None and s1["mean_row"] is not None and abs(s0["mean_row"] - s1["mean_row"]) >= 5.0:

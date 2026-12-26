@@ -259,30 +259,100 @@ class EvalResult:
         return dict(self.data)
 
     def metrics(self) -> dict[str, float]:
-        """Flat scalar dictionary ready for ``wandb.log()`` / TensorBoard."""
+        """Flat, non-redundant scalar dictionary ready for ``wandb.log()`` / TensorBoard."""
         out: dict[str, float] = {}
         if self.data.get("elo") is not None:
             out["eval/elo"] = float(self.data["elo"])
         if self.data.get("elo_se") is not None:
             out["eval/elo_se"] = float(self.data["elo_se"])
         if self.data.get("elo_ci95"):
-            out["eval/elo_lo"] = float(self.data["elo_ci95"][0])
-            out["eval/elo_hi"] = float(self.data["elo_ci95"][1])
+            out["eval/elo_ci95_lo"] = float(self.data["elo_ci95"][0])
+            out["eval/elo_ci95_hi"] = float(self.data["elo_ci95"][1])
+        per_opp = self.data.get("per_opponent") or {}
+        tot_g = sum(int(st.get("games") or 0) for st in per_opp.values())
+        tot_w = sum(float(st.get("wins") or 0.0) for st in per_opp.values())
+        if tot_g > 0:
+            out["eval/wins"] = round(tot_w, 2)
+            out["eval/losses"] = round(max(0.0, tot_g - tot_w), 2)
         if self.data.get("meta_win_rate") is not None:
-            out["eval/win_rate"] = float(self.data["meta_win_rate"])
+            out["eval/projected_field_win_rate"] = float(self.data["meta_win_rate"])
         rt = self.data.get("runtime", {})
         for src_k, dst_k in (
             ("illegal_rate", "eval/illegal_rate"),
+            ("run_refusals", "eval/run_refusals"),
+            ("hangs", "eval/hangs"),
+            ("stalled_games", "eval/stalled_games"),
             ("latency_p50_ms", "eval/latency_p50_ms"),
             ("non_wait_p50_ms", "eval/non_wait_p50_ms"),
-            ("hero_ability_rate", "eval/hero_ability_rate"),
         ):
             if rt.get(src_k) is not None:
                 out[dst_k] = float(rt[src_k])
-        for opp, st in (self.data.get("per_opponent") or {}).items():
-            if st.get("win_rate") is not None:
+        n_clean = int(self.data.get("total_clean_games") or tot_g or 0)
+        if rt.get("ability_plays") is not None and n_clean > 0:
+            out["eval/ability_plays_per_game"] = round(float(rt["ability_plays"]) / n_clean, 3)
+
+        # Outcome-derived training signals (crown margin, median duration/plays, elixir leaked, seat balance)
+        outcomes = self.data.get("outcomes") or []
+        cdiffs = [
+            int(g["cand_crowns"]) - int(g["opp_crowns"])
+            for g in outcomes
+            if g.get("cand_crowns") is not None and g.get("opp_crowns") is not None
+        ]
+        if cdiffs:
+            out["eval/mean_crown_diff"] = round(float(np.mean(cdiffs)), 3)
+        durs = [float(g["duration_s"]) for g in outcomes if g.get("duration_s") is not None]
+        if durs:
+            out["eval/median_duration_s"] = round(float(np.median(durs)), 1)
+        cplays = [int(g["card_plays"]) for g in outcomes if g.get("card_plays") is not None]
+        if cplays:
+            out["eval/median_plays_per_game"] = round(float(np.median(cplays)), 1)
+        elif rt.get("plays_per_game") is not None:
+            out["eval/median_plays_per_game"] = float(rt["plays_per_game"])
+        # Total elixir leaked per game (in Clash Royale elixir units)
+        eleaks = [float(g["elixir_leaked"]) for g in outcomes if g.get("elixir_leaked") is not None]
+        if eleaks:
+            out["eval/elixir_leaked_per_game"] = round(float(np.mean(eleaks)), 2)
+        else:
+            cw_list = [int(g["capped_wait_decisions"]) for g in outcomes if g.get("capped_wait_decisions") is not None]
+            if cw_list:
+                # Fallback estimate for pre-v0.2.1 logs without per-tick phase-weighted elixir_leaked
+                out["eval/elixir_leaked_per_game"] = round(float(np.mean(cw_list)) * (0.25 / 2.8), 2)
+        for s_idx in (0, 1):
+            sg = [g for g in outcomes if g.get("seat") == s_idx and g.get("y") is not None]
+            if sg:
+                sw = sum(float(g["y"]) for g in sg)
+                out[f"eval/seat{s_idx}_wins"] = round(sw, 2)
+                out[f"eval/seat{s_idx}_losses"] = round(max(0.0, len(sg) - sw), 2)
+
+        # Per-opponent W/L counts (non-redundant; compute WR trivially as w / (w + l))
+        for opp, st in sorted(per_opp.items()):
+            og = int(st.get("games") or 0)
+            if og > 0:
+                ow = float(st.get("wins") or 0.0)
                 safe = opp.replace("-", "_")
-                out[f"eval/vs_{safe}_wr"] = float(st["win_rate"])
+                out[f"eval/vs_{safe}_wins"] = round(ow, 2)
+                out[f"eval/vs_{safe}_losses"] = round(max(0.0, og - ow), 2)
+        # Per-deck W/L counts (your decks)
+        for dk, st in sorted((self.data.get("per_deck") or {}).items()):
+            g_dk = int(st.get("games") or 0)
+            if g_dk > 0:
+                w_dk = float(st.get("wins") or 0.0)
+                safe_dk = dk.replace("-", "_")
+                out[f"eval/deck/{safe_dk}_wins"] = round(w_dk, 2)
+                out[f"eval/deck/{safe_dk}_losses"] = round(max(0.0, g_dk - w_dk), 2)
+        # Per-opponent-deck W/L counts (matchups against opponent archetypes)
+        opp_dk_acc: dict[str, list[float]] = {}
+        for g in outcomes:
+            odk = g.get("opp_deck")
+            if odk and g.get("y") is not None:
+                c = opp_dk_acc.setdefault(str(odk), [0.0, 0.0])
+                c[0] += float(g["y"])
+                c[1] += 1.0
+        for odk, (ow, og) in sorted(opp_dk_acc.items()):
+            if og > 0:
+                safe_odk = odk.replace("-", "_")
+                out[f"eval/vs_deck/{safe_odk}_wins"] = round(ow, 2)
+                out[f"eval/vs_deck/{safe_odk}_losses"] = round(max(0.0, og - ow), 2)
         return out
 
     def save_json(self, path: str | Path) -> Path:
@@ -336,20 +406,22 @@ class EvalResult:
             lines.append("  Note: custom deck outside snapshot pool (deck counter-matchups unadjusted).")
         lines.append("")
 
+        n_opps = len(per_opp) or len(d.get("opponents") or ())
+        opp_s = f"{n_opps} opponent" + ("" if n_opps == 1 else "s")
+        if total_played > 0:
+            lines.append(f"  Win Rate:         {100.0*total_wins/total_played:.1f}%   ({wl_all} across {opp_s})")
         if d.get("meta_win_rate") is not None:
-            n_opps = len(per_opp) or len(d.get("opponents") or ())
-            opp_s = f"{n_opps} reference opponent" + ("" if n_opps == 1 else "s")
-            lines.append(f"  Meta Win Rate:    {100*d['meta_win_rate']:.1f}%   ({wl_all} across {opp_s})")
-        elif total_played > 0:
-            lines.append(f"  Win Rate:         {100.0*total_wins/total_played:.1f}%   ({wl_all})")
+            lines.append(f"  Est. Field WR:    {100*d['meta_win_rate']:.1f}%   (projected vs full leaderboard)")
 
         if per_opp:
             lines.append("")
-            lines.append("  Head-to-Head vs Reference Opponents:")
+            lines.append("  Head-to-Head vs Opponents:")
+            ref_elos_d = d.get("reference_elos") or {}
             for opp, st in per_opp.items():
                 wr = 100.0 * st["win_rate"] if st.get("win_rate") is not None else 0.0
                 wl = _fmt_wl(float(st.get("wins", 0.0)), int(st.get("games", 0)))
-                lines.append(f"    vs {opp:<33s} {wl:<10s} {wr:5.1f}%")
+                loc = " [local]" if (ref_elos_d.get(opp) or {}).get("local") else ""
+                lines.append(f"    vs {(opp + loc):<33s} {wl:<10s} {wr:5.1f}%")
 
         lines.append("")
         if d.get("elo") is not None and d.get("elo_ci95"):
@@ -391,6 +463,356 @@ class EvalResult:
             lines.append("")
             lines.append(self.format_diagnostic_report())
         return "\n".join(lines)
+
+
+@dataclass
+class MultiEvalResult:
+    """Structured result of evaluating multiple local bots/checkpoints together."""
+
+    data: dict[str, Any]
+    records: list[dict[str, Any]] = field(default_factory=list, repr=False)
+    plots: list[Path] = field(default_factory=list)
+
+    @property
+    def bots(self) -> dict[str, dict[str, Any]]:
+        return dict(self.data.get("bots") or {})
+
+    @property
+    def h2h(self) -> dict[str, dict[str, dict[str, Any]]]:
+        return dict(self.data.get("h2h") or {})
+
+    def summary(self) -> dict[str, Any]:
+        return dict(self.data)
+
+    def save_json(self, path: str | Path) -> Path:
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(self.data, indent=2), encoding="utf-8")
+        return p
+
+    def save_plots(self, out_dir: str | Path) -> list[Path]:
+        self.plots = save_eval_plots(self.data, out_dir)
+        return self.plots
+
+    def format_text(self) -> str:
+        d = self.data
+        bots = d.get("bots") or {}
+        ordered = sorted(
+            bots.keys(),
+            key=lambda b: (bots[b].get("elo") is not None, float(bots[b].get("elo") or 0.0), float(bots[b].get("win_rate") or 0.0)),
+            reverse=True,
+        )
+        cal = "anchored to snapshot refs" if d.get("calibrated") else "relative local scale (1200 center)"
+        lines = [
+            f"TowerBench Multi-Bot Eval — snapshot {d['snapshot_id']} ({cal})",
+            f"Mode: {d['mode'].capitalize()} ({d['mode_detail']}) | Level {d.get('card_level', R.CARD_LEVEL)} | "
+            f"Games: {d.get('total_clean_games', 0)} clean | Bots: {len(ordered)} local",
+            "",
+            f"  {'#':<3s} {'Bot':<28s} {'Est. Elo':>10s}  {'95% CI':<13s}  {'Overall W–L':<11s}  {'Win%':>6s}",
+            "  " + "-" * 78,
+        ]
+        for idx, bid in enumerate(ordered, start=1):
+            b = bots[bid]
+            elo_s = f"~{float(b['elo']):.0f}" if b.get("elo") is not None else "—"
+            ci = b.get("elo_ci95")
+            ci_s = f"({float(ci[0]):.0f}..{float(ci[1]):.0f})" if ci else "—"
+            g_n = int(b.get("games") or 0)
+            w_n = float(b.get("wins") or 0.0)
+            wr = 100.0 * float(b.get("win_rate") or 0.0)
+            wl = f"{int(round(w_n))}W–{max(0, g_n - int(round(w_n)))}L"
+            lines.append(f"  {idx:<3d} {bid:<28s} {elo_s:>10s}  {ci_s:<13s}  {wl:<11s}  {wr:5.1f}%")
+        return "\n".join(lines)
+
+
+def _parse_bot_spec(item: str) -> tuple[str, str]:
+    """Parse ``alias=module:fn`` or ``module:fn`` into ``(alias, factory_spec)``."""
+    s = item.strip()
+    if "=" in s:
+        alias, spec = s.split("=", 1)
+        alias = alias.strip()
+        spec = spec.strip()
+        if alias and ":" in spec:
+            return alias, spec
+    return s, s
+
+
+class _LevelAdaptedView:
+    """Proxy BotView that exposes Level-normalized observations, fields, and metadata to a Level-11 bot."""
+
+    def __init__(self, vector, *, target_level: int, scale: float) -> None:
+        self._vector = vector
+        self._target_level = int(target_level)
+        self._scale = float(scale)
+        self.observations = None
+        self.fields = getattr(vector, "fields", None)
+        self.card_level = self._target_level
+        self.tower_level = self._target_level
+        self._level = self._target_level
+        meta = json.loads(json.dumps(getattr(vector, "metadata", None) or {}))
+        cfg = meta.get("config")
+        if isinstance(cfg, dict):
+            cfg["level"] = self._target_level
+            cfg["tower_level"] = self._target_level
+        self.metadata = meta
+
+    def _rescale_fact_val(self, val: int) -> int:
+        if val <= 0:
+            return val
+        return max(1, int(round(val * self._scale)))
+
+    def spell_facts(self, level: int | None = None) -> dict:
+        if level is not None and level != self._target_level:
+            raise ValueError(f"a bot's view has the facts at level {self._target_level} only, not {level}")
+        raw = self._vector.spell_facts()
+        if abs(self._scale - 1.0) < 1e-9:
+            return raw
+        from dataclasses import is_dataclass, replace as _dc_replace
+        out = {}
+        for k, sf in raw.items():
+            if is_dataclass(sf):
+                out[k] = _dc_replace(
+                    sf,
+                    damage=self._rescale_fact_val(int(getattr(sf, "damage", 0))),
+                    tower_damage=self._rescale_fact_val(int(getattr(sf, "tower_damage", 0))),
+                )
+            else:
+                out[k] = sf
+        return out
+
+    def unit_facts(self, level: int | None = None) -> dict:
+        if level is not None and level != self._target_level:
+            raise ValueError(f"a bot's view has the facts at level {self._target_level} only, not {level}")
+        raw = self._vector.unit_facts()
+        if abs(self._scale - 1.0) < 1e-9:
+            return raw
+        from dataclasses import is_dataclass, replace as _dc_replace
+        out = {}
+        for k, uf in raw.items():
+            if is_dataclass(uf):
+                out[k] = _dc_replace(
+                    uf,
+                    hitpoints=self._rescale_fact_val(int(getattr(uf, "hitpoints", 0))),
+                )
+            else:
+                out[k] = uf
+        return out
+
+    def __getattr__(self, name: str):
+        return getattr(self._vector, name)
+
+
+class _LevelAdaptedBot(Bot):
+    """Wrap a Level-11-trained reference bot so it plays at full strength in a different level (e.g. Level 16).
+
+    The simulator and the candidate bot run at true ``sim_level`` (e.g. 16), while this wrapper scales
+    observed positive HP / max_hp / shield values (in both ``observations`` and ``fields``) back to
+    ``target_level`` (11) using Clash Royale's ``1.10 ** (target_level - sim_level)`` curve, preserving
+    ``-1`` / ``0`` sentinels intact and leaving the simulator's buffers untouched.
+    """
+
+    def __init__(self, inner: Bot, *, sim_level: int, target_level: int = R.CARD_LEVEL) -> None:
+        self.inner = inner
+        self.sim_level = int(sim_level)
+        self.target_level = int(target_level)
+        self.scale = float(1.10 ** (self.target_level - self.sim_level))
+        self.max_batch = getattr(inner, "max_batch", None)
+        self.needs_fields = bool(getattr(inner, "needs_fields", False))
+        self.hidden_reads = tuple(getattr(inner, "hidden_reads", ()) or ())
+        self.needs_oracle = bool(getattr(inner, "needs_oracle", False))
+        self.oracle_reseed = int(getattr(inner, "oracle_reseed", 20261217))
+        self._hp_cols: np.ndarray = np.empty(0, dtype=np.intp)
+        self._lvl_cols: np.ndarray = np.empty(0, dtype=np.intp)
+        self._field_hp_cols: np.ndarray = np.empty(0, dtype=np.intp)
+        self._field_lvl_cols: np.ndarray = np.empty(0, dtype=np.intp)
+        self._real = None
+        self._view: _LevelAdaptedView | None = None
+        self._obs_buf: np.ndarray | None = None
+        self._obs_buf_ro: np.ndarray | None = None
+        self._fields_buf: np.ndarray | None = None
+        self._fields_buf_ro: np.ndarray | None = None
+
+    @staticmethod
+    def _collect_obs_cols(vector) -> tuple[np.ndarray, np.ndarray]:
+        hp_idx: list[int] = []
+        lvl_idx: list[int] = []
+        obs_w = int(vector.observations.shape[-1])
+        s = getattr(vector, "schema", None)
+        ms = ((getattr(vector, "metadata", None) or {}).get("schema")) if s is None else None
+
+        # Header fields (schema.header maps name -> tuple/list of ints, or occasionally a single int)
+        hdr = getattr(s, "header", None) if s is not None else None
+        if isinstance(hdr, dict):
+            for name, cols in hdr.items():
+                nl = str(name).lower()
+                idx_list = [int(cols)] if isinstance(cols, (int, np.integer)) else [int(c) for c in cols]
+                if nl.endswith("_hp") or nl.endswith("_max_hp"):
+                    hp_idx.extend(c for c in idx_list if 0 <= c < obs_w)
+                elif nl.endswith("_level") or nl == "level":
+                    lvl_idx.extend(c for c in idx_list if 0 <= c < obs_w)
+        elif isinstance(ms, dict) and isinstance(ms.get("header_fields"), (list, tuple)):
+            for i, name in enumerate(ms["header_fields"]):
+                if i >= obs_w:
+                    break
+                nl = str(name).lower()
+                if nl.endswith("_hp") or nl.endswith("_max_hp"):
+                    hp_idx.append(i)
+                elif nl.endswith("_level") or nl == "level":
+                    lvl_idx.append(i)
+
+        # Entity rows: start at header_ints (or entities_offset), stride entity_ints (or entity_stride)
+        ent = getattr(s, "entity", None) if s is not None else None
+        ent_off = getattr(s, "header_ints", None) if s is not None else None
+        if ent_off is None and s is not None:
+            ent_off = getattr(s, "entities_offset", None)
+        ent_stride = getattr(s, "entity_ints", None) if s is not None else None
+        if ent_stride is None and s is not None:
+            ent_stride = getattr(s, "entity_stride", None)
+        max_ent = getattr(s, "max_entities", 0) if s is not None else 0
+        if ent is None and isinstance(ms, dict) and isinstance(ms.get("entity_fields"), (list, tuple)):
+            ent = {str(f): i for i, f in enumerate(ms["entity_fields"]) if f != "reserved"}
+            ent_off = ms.get("header_ints")
+            ent_stride = ms.get("entity_ints")
+            max_ent = ms.get("max_entities", 0)
+        if isinstance(ent, dict) and ent_off is not None and ent_stride and max_ent:
+            e_hp = [int(ent[k]) for k in ("hp", "max_hp", "shield") if k in ent]
+            e_lv = [int(ent[k]) for k in ("level",) if k in ent]
+            for slot in range(int(max_ent)):
+                base = int(ent_off) + slot * int(ent_stride)
+                if base >= obs_w:
+                    break
+                for c in e_hp:
+                    if base + c < obs_w:
+                        hp_idx.append(base + c)
+                for c in e_lv:
+                    if base + c < obs_w:
+                        lvl_idx.append(base + c)
+
+        return (
+            np.asarray(sorted(set(hp_idx)), dtype=np.intp),
+            np.asarray(sorted(set(lvl_idx)), dtype=np.intp),
+        )
+
+    @staticmethod
+    def _collect_field_cols(vector, registry) -> tuple[np.ndarray, np.ndarray]:
+        if getattr(vector, "fields", None) is None or registry is None:
+            return np.empty(0, dtype=np.intp), np.empty(0, dtype=np.intp)
+        fdict = registry._fields_dict() if hasattr(registry, "_fields_dict") else (getattr(registry, "fields", None) or {})
+        width = int(vector.fields.shape[-1])
+        hp_idx: list[int] = []
+        lvl_idx: list[int] = []
+        for name, f in fdict.items():
+            if getattr(f, "alias_of", None) is not None:
+                continue
+            off = int(getattr(f, "offset", 0))
+            sz = int(getattr(f, "size", 0))
+            if sz <= 0 or off < 0 or off + sz > width:
+                continue
+            units = str(getattr(f, "units", "") or "").lower()
+            nl = str(name).lower()
+            base_nl = nl[:-5] if nl.endswith(".true") else nl
+            if units == "hp" or base_nl.endswith(".hp") or base_nl.endswith(".max_hp") or base_nl.endswith(".shield"):
+                hp_idx.extend(range(off, off + sz))
+            elif units == "level" or base_nl.endswith(".level"):
+                lvl_idx.extend(range(off, off + sz))
+        return (
+            np.asarray(sorted(set(hp_idx)), dtype=np.intp),
+            np.asarray(sorted(set(lvl_idx)), dtype=np.intp),
+        )
+
+    def _apply_scale_inplace(self, arr: np.ndarray, hp_cols: np.ndarray, lvl_cols: np.ndarray) -> None:
+        if self.sim_level == self.target_level:
+            return
+        if hp_cols.size:
+            sub = arr[..., hp_cols]
+            pos = sub > 0
+            if np.any(pos):
+                scaled = np.rint(sub[pos].astype(np.float64) * self.scale)
+                sub[pos] = np.maximum(1, scaled).astype(arr.dtype)
+                arr[..., hp_cols] = sub
+        if lvl_cols.size:
+            sub_l = arr[..., lvl_cols]
+            pos_l = sub_l > 0
+            if np.any(pos_l):
+                sub_l[pos_l] = self.target_level
+                arr[..., lvl_cols] = sub_l
+
+    def _sync_rows(self, envs: np.ndarray, seats: np.ndarray) -> None:
+        if self._real is None or self._obs_buf is None:
+            return
+        rows = np.array(self._real.observations[envs, seats], copy=True)
+        self._apply_scale_inplace(rows, self._hp_cols, self._lvl_cols)
+        self._obs_buf[envs, seats] = rows
+        if self._fields_buf is not None and self._real.fields is not None:
+            uniq_envs = np.unique(envs)
+            frows = np.array(self._real.fields[uniq_envs], copy=True)
+            self._apply_scale_inplace(frows, self._field_hp_cols, self._field_lvl_cols)
+            self._fields_buf[uniq_envs] = frows
+
+    def bind(self, vector, registry=None, oracle=None) -> None:
+        self._real = vector
+        self._hp_cols, self._lvl_cols = self._collect_obs_cols(vector)
+        self._field_hp_cols, self._field_lvl_cols = self._collect_field_cols(vector, registry)
+        self._view = _LevelAdaptedView(vector, target_level=self.target_level, scale=self.scale)
+        self._obs_buf = np.zeros(vector.observations.shape, dtype=vector.observations.dtype)
+        self._obs_buf_ro = self._obs_buf.view()
+        self._obs_buf_ro.flags.writeable = False
+        np.copyto(self._obs_buf, vector.observations)
+        self._apply_scale_inplace(self._obs_buf, self._hp_cols, self._lvl_cols)
+        self._view.observations = self._obs_buf_ro
+        if getattr(vector, "fields", None) is not None:
+            self._fields_buf = np.zeros(vector.fields.shape, dtype=vector.fields.dtype)
+            self._fields_buf_ro = self._fields_buf.view()
+            self._fields_buf_ro.flags.writeable = False
+            np.copyto(self._fields_buf, vector.fields)
+            self._apply_scale_inplace(self._fields_buf, self._field_hp_cols, self._field_lvl_cols)
+            self._view.fields = self._fields_buf_ro
+        if oracle is not None:
+            self.inner.bind(self._view, registry, oracle)
+        else:
+            self.inner.bind(self._view, registry)
+
+    def begin(self, env: int, seat: int, game) -> None:
+        from dataclasses import replace as _dc_replace
+        self._sync_rows(np.array([env], dtype=np.int32), np.array([seat], dtype=np.int32))
+        g_norm = _dc_replace(game, card_level=self.target_level, tower_level=self.target_level)
+        self.inner.begin(env, seat, g_norm)
+
+    def act(self, envs: np.ndarray, seats: np.ndarray) -> np.ndarray:
+        self._sync_rows(envs, seats)
+        out = self.inner.act(envs, seats)
+        self.row_errors = getattr(self.inner, "row_errors", [])
+        return out
+
+    def end(self, env: int, seat: int) -> None:
+        if self._obs_buf is not None:
+            self._obs_buf[env, seat] = 0
+        self.inner.end(env, seat)
+
+    def game_stats(self, env: int, seat: int) -> dict | None:
+        return self.inner.game_stats(env, seat)
+
+    def describe(self) -> dict[str, Any]:
+        d = dict(self.inner.describe() or {})
+        d["level_adapted"] = {"sim_level": self.sim_level, "target_level": self.target_level, "scale": round(self.scale, 6)}
+        return d
+
+
+def _snapshot_ref_h2h_pct(snapshot: dict[str, Any], opponent_ids: list[str]) -> dict[str, dict[str, int]]:
+    """Extract exact integer-rounded ref-vs-ref win-rate % from ``snapshot['ref_h2h_pct']``."""
+    raw = snapshot.get("ref_h2h_pct")
+    if not isinstance(raw, dict):
+        return {}
+    wanted = set(opponent_ids)
+    out: dict[str, dict[str, int]] = {}
+    for a, row in raw.items():
+        if a not in wanted or not isinstance(row, dict):
+            continue
+        for b, val in row.items():
+            if b in wanted and b != a and val is not None:
+                v = float(val)
+                pct = int(round(v * 100.0)) if v <= 1.0 else int(round(v))
+                out.setdefault(str(a), {})[str(b)] = max(0, min(100, pct))
+    return out
 
 
 @dataclass
@@ -449,6 +871,7 @@ class Evaluator:
         games: int | None = None,
         seed: int = 42,
         snapshot: str = "auto",
+        level: int | None = None,
         install: str | Path | None = None,
         tables: str | Path | None = None,
         envs: int = 8,
@@ -463,6 +886,7 @@ class Evaluator:
         self.install, self.tables = auto_detect_crforge(install, tables)
         self.envs = max(1, int(envs))
         self.seed = int(seed)
+        self.card_level = R.CARD_LEVEL if level is None else int(level)
         self.save_failures = int(save_failures)
         self.weights_dir = Path(weights_dir) if weights_dir is not None else None
         self.cache_dir = cache_dir
@@ -514,49 +938,86 @@ class Evaluator:
 
         # Resolve and cache opponent roster entries once (with graceful fallback on withdrawn/404 models)
         self.opponent_warnings: list[str] = []
+        self.custom_opponent_ids: set[str] = set()
         self.opponent_entries: list[dict[str, Any]] = self._init_opponents(opponents)
         self.opponent_ids: list[str] = [e["id"] for e in self.opponent_entries]
-        self._schedule_specs: list[GameSpec] = self._build_schedule()
+        self._schedule_specs: list[GameSpec] = self._build_schedule() if self.opponent_ids else []
 
     def _init_opponents(self, opponents: str | list[str] | dict[str, Any]) -> list[dict[str, Any]]:
         if isinstance(opponents, dict):
+            self.custom_opponent_ids.update(str(k) for k in opponents.keys())
             return [{"id": str(name), "bot": make(bot)} for name, bot in opponents.items()]
 
         refs = self.resolved.reference_opponents
+        by_id = {r["id"]: r for r in refs}
         selected_specs: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
         is_preset = False
         onnx_only = False
+
+        def _add_preset(preset_name: str) -> None:
+            nonlocal is_preset, onnx_only
+            is_preset = True
+            if preset_name == "onnx":
+                onnx_only = True
+            sel, sel_warns = REF.select_reference_opponents(
+                refs,
+                preset_name,
+                cache_dir=self.cache_dir,
+                weights_dir=self.weights_dir,
+            )
+            self.opponent_warnings.extend(sel_warns)
+            for s in sel:
+                sid = str(s["id"])
+                if sid not in seen_ids:
+                    seen_ids.add(sid)
+                    selected_specs.append(s)
+
         if isinstance(opponents, str):
             sel_low = opponents.strip().lower()
+            if sel_low in ("none", ""):
+                return []
             if sel_low in REF.OPPONENT_PRESETS:
-                is_preset = True
-                onnx_only = (sel_low == "onnx")
-                selected_specs, sel_warns = REF.select_reference_opponents(
-                    refs,
-                    sel_low,
-                    cache_dir=self.cache_dir,
-                    weights_dir=self.weights_dir,
-                )
-                self.opponent_warnings.extend(sel_warns)
+                _add_preset(sel_low)
             else:
                 wanted = [x.strip() for x in opponents.split(",") if x.strip()]
-                by_id = {r["id"]: r for r in refs}
                 for w in wanted:
-                    if w in by_id:
-                        selected_specs.append(by_id[w])
+                    w_low = w.lower()
+                    if w_low == "none":
+                        continue
+                    if w_low in REF.OPPONENT_PRESETS:
+                        _add_preset(w_low)
+                    elif w in by_id:
+                        if w not in seen_ids:
+                            seen_ids.add(w)
+                            selected_specs.append(by_id[w])
                     elif ":" in w:
-                        return [{"id": w, "bot": make(w)}]
+                        alias, spec = _parse_bot_spec(w)
+                        if alias not in seen_ids:
+                            seen_ids.add(alias)
+                            self.custom_opponent_ids.add(alias)
+                            selected_specs.append({"_custom_id": alias, "_custom_bot": make(spec)})
                     else:
                         raise KeyError(f"unknown reference opponent {w!r}; available: {sorted(by_id)}")
         else:
-            by_id = {r["id"]: r for r in refs}
             for item in opponents:
-                if isinstance(item, str) and item in by_id:
-                    selected_specs.append(by_id[item])
+                if isinstance(item, str) and item.strip().lower() in REF.OPPONENT_PRESETS:
+                    _add_preset(item.strip().lower())
+                elif isinstance(item, str) and item in by_id:
+                    if item not in seen_ids:
+                        seen_ids.add(item)
+                        selected_specs.append(by_id[item])
                 elif isinstance(item, str) and ":" in item:
-                    selected_specs.append({"_custom_id": item, "_custom_bot": make(item)})
+                    alias, spec = _parse_bot_spec(item)
+                    if alias not in seen_ids:
+                        seen_ids.add(alias)
+                        self.custom_opponent_ids.add(alias)
+                        selected_specs.append({"_custom_id": alias, "_custom_bot": make(spec)})
                 elif isinstance(item, Bot) or callable(item):
-                    selected_specs.append({"_custom_id": f"opp_{len(selected_specs)}", "_custom_bot": make(item)})
+                    cid = f"opp_{len(selected_specs)}"
+                    seen_ids.add(cid)
+                    self.custom_opponent_ids.add(cid)
+                    selected_specs.append({"_custom_id": cid, "_custom_bot": make(item)})
                 else:
                     raise KeyError(f"unknown opponent {item!r}")
 
@@ -580,6 +1041,8 @@ class Evaluator:
                     weights_dir=self.weights_dir,
                     offline=self.offline,
                 )
+                if getattr(self, "card_level", R.CARD_LEVEL) != R.CARD_LEVEL:
+                    entry = {**entry, "bot": _LevelAdaptedBot(entry["bot"], sim_level=self.card_level)}
                 entries.append(entry)
                 loaded_ids.add(str(spec["id"]))
                 continue
@@ -607,6 +1070,8 @@ class Evaluator:
                             weights_dir=self.weights_dir,
                             offline=self.offline,
                         )
+                        if getattr(self, "card_level", R.CARD_LEVEL) != R.CARD_LEVEL:
+                            sub_entry = {**sub_entry, "bot": _LevelAdaptedBot(sub_entry["bot"], sim_level=self.card_level)}
                         entries.append(sub_entry)
                         loaded_ids.add(str(cand["id"]))
                         self.opponent_warnings.append(
@@ -680,6 +1145,7 @@ class Evaluator:
             hang_watchdog_s=self.hang_watchdog_s,
             expected_data_version=None,
             return_records=True,
+            level=self.card_level,
         )
         if resume and out_jsonl is not None and out_jsonl.exists():
             scheduled_ids = {g.game for g in self._schedule_specs}
@@ -718,13 +1184,30 @@ class Evaluator:
             for r in self.resolved.reference_opponents
             if r["id"] in self.opponent_ids
         }
+        # Estimate anchored Elo ± CI for any custom/local opponents played alongside official refs
+        if self.custom_opponent_ids and not self.resolved.version_mismatch_warning:
+            mfit = LF.fit_multi_local(records, ["__cand__", *sorted(self.custom_opponent_ids)], self.snapshot)
+            for cid in sorted(self.custom_opponent_ids):
+                cb = (mfit.get("bots") or {}).get(cid)
+                if cb and cb.get("elo") is not None:
+                    ref_elos[cid] = {
+                        "elo": cb["elo"],
+                        "elo_se": cb.get("elo_se"),
+                        "elo_ci95": cb.get("elo_ci95"),
+                        "local": True,
+                    }
+                else:
+                    ref_elos.setdefault(cid, {"elo": None, "elo_se": None, "local": True})
+
+        deck_weights_map = {slug: round(float(p), 5) for slug, p in zip(self.deck_slugs, self.deck_probs)}
+        ref_h2h_pct = _snapshot_ref_h2h_pct(self.snapshot, self.opponent_ids)
         compact_outcomes = LF._extract_cand_games(records, "__cand__")
         diag = build_diagnostic_analytics(
             records,
             "__cand__",
             bot_name=bot_name,
             bot_meta=(run_out.get("bots") or {}).get("__cand__"),
-            card_level=R.CARD_LEVEL,
+            card_level=self.card_level,
         )
 
         summary_data: dict[str, Any] = {
@@ -733,8 +1216,8 @@ class Evaluator:
             "snapshot_id": self.resolved.snapshot_id,
             "snapshot_source": self.resolved.source,
             "game_data": self.resolved.game_data,
-            "card_level": R.CARD_LEVEL,
-            "tower_level": R.TOWER_LEVEL,
+            "card_level": self.card_level,
+            "tower_level": self.card_level,
             "decision_ticks": R.DECISION_TICKS,
             "frozen_notice": self.resolved.frozen_notice,
             "version_mismatch_warning": self.resolved.version_mismatch_warning,
@@ -743,6 +1226,8 @@ class Evaluator:
             "games_scheduled": len(self._schedule_specs),
             "opponents": list(self.opponent_ids),
             "reference_elos": ref_elos,
+            "ref_h2h_pct": ref_h2h_pct,
+            "deck_weights": deck_weights_map,
             "mode_detail": mode_detail,
             "deck": self.user_deck.to_crforge_json() if self.user_deck is not None else None,
             "runtime": runtime,
@@ -759,6 +1244,183 @@ class Evaluator:
             summary_data["failure_replays"] = res.failure_replays
             res.save_json(odir / "summary.json")
             (odir / "diagnostics.txt").write_text(res.format_diagnostic_report() + "\n", encoding="utf-8")
+            if plots:
+                res.save_plots(odir)
+        return res
+
+    def evaluate_many(
+        self,
+        bots: dict[str, Any] | list[str | tuple[str, Any]],
+        *,
+        round_robin: bool = True,
+        games_per_pair: int | None = None,
+        out_dir: str | Path | None = None,
+        plots: bool = False,
+        resume: bool = False,
+        log=None,
+    ) -> MultiEvalResult:
+        """Evaluate multiple local bots/checkpoints jointly against reference anchors and/or each other.
+
+        Generates a joint Bradley-Terry Elo ladder and a 100% locally measured Bot x Bot H2H W/L matrix.
+        """
+        local_entries: list[dict[str, Any]] = []
+        local_ids: list[str] = []
+        if isinstance(bots, dict):
+            for name, obj in bots.items():
+                bid = str(name)
+                local_ids.append(bid)
+                local_entries.append({"id": bid, "bot": make(obj)})
+        else:
+            for item in bots:
+                if isinstance(item, tuple) and len(item) == 2:
+                    bid, obj = str(item[0]), item[1]
+                    local_ids.append(bid)
+                    local_entries.append({"id": bid, "bot": make(obj)})
+                elif isinstance(item, str):
+                    bid, spec = _parse_bot_spec(item)
+                    local_ids.append(bid)
+                    local_entries.append({"id": bid, "bot": make(spec)})
+                else:
+                    bid = getattr(item, "__name__", f"bot_{len(local_ids)}")
+                    local_ids.append(bid)
+                    local_entries.append({"id": bid, "bot": make(item)})
+
+        if len(local_ids) < 2 and not self.opponent_ids:
+            raise ValueError("evaluate_many requires at least 2 local bots or >=1 reference opponent")
+
+        # Build list of unordered pairs to play
+        matchup_pairs: list[tuple[str, str]] = []
+        if round_robin:
+            for i in range(len(local_ids)):
+                for j in range(i + 1, len(local_ids)):
+                    matchup_pairs.append((local_ids[i], local_ids[j]))
+        for bid in local_ids:
+            for oid in self.opponent_ids:
+                if oid != bid:
+                    matchup_pairs.append((bid, oid))
+        if not matchup_pairs:
+            raise ValueError("no matchups scheduled (enable round_robin or provide opponents)")
+
+        # Pair count per matchup: explicit games_per_pair, or divide self.n_games across matchups cleanly
+        if games_per_pair is not None:
+            gpp = max(2, int(games_per_pair))
+            if gpp % 2 == 1:
+                gpp += 1
+        else:
+            # Default: treat self.n_games as per-bot budget divided across each bot's opponents
+            n_opps_per_bot = max(1, (len(local_ids) - 1 if round_robin else 0) + len(self.opponent_ids))
+            gpp = max(2, (self.n_games // n_opps_per_bot // 2) * 2)
+        pairs_per_matchup = gpp // 2
+
+        rng = np.random.default_rng(self.seed)
+        specs: list[GameSpec] = []
+        for m_idx, (a_id, b_id) in enumerate(matchup_pairs):
+            for p_idx in range(pairs_per_matchup):
+                d_a = "__user_deck__" if self.user_deck is not None else str(rng.choice(self.deck_slugs, p=self.deck_probs))
+                d_b = str(rng.choice(self.deck_slugs, p=self.deck_probs))
+                sb = hashlib.sha256(f"tb-multi:{self.seed}:{m_idx}:{p_idx}:{a_id}:{b_id}:{d_a}:{d_b}".encode()).digest()
+                bseed = int.from_bytes(sb[:8], "big") & 0x7FFFFFFF
+                mid = f"m{m_idx:03d}_p{p_idx:04d}"
+                specs.append(GameSpec(run="local_multi", game=f"{mid}_s0", matchup=mid, pair=(a_id, b_id),
+                                      seed=bseed, seats=(a_id, b_id), decks=(d_a, d_b)))
+                specs.append(GameSpec(run="local_multi", game=f"{mid}_s1", matchup=mid, pair=(a_id, b_id),
+                                      seed=bseed, seats=(b_id, a_id), decks=(d_b, d_a)))
+
+        seen_roster: set[str] = set()
+        roster_bots: list[dict[str, Any]] = []
+        for entry in [*local_entries, *self.opponent_entries]:
+            if entry["id"] not in seen_roster:
+                seen_roster.add(entry["id"])
+                roster_bots.append(entry)
+        roster = {"bots": roster_bots}
+
+        out_jsonl = (Path(out_dir) / "games.jsonl") if out_dir is not None else None
+        if out_jsonl is not None and out_jsonl.exists() and not resume:
+            out_jsonl.unlink()
+        log_stream = log if log is not None else io.StringIO()
+
+        run_out = runner.play(
+            specs,
+            roster,
+            self.pool,
+            install=self.install,
+            tables=self.tables,
+            out_path=out_jsonl,
+            envs=self.envs,
+            jvm_args=self.jvm_args,
+            log=log_stream,
+            deadline_ms=None,
+            hang_watchdog_s=self.hang_watchdog_s,
+            expected_data_version=None,
+            return_records=True,
+            level=self.card_level,
+        )
+        if resume and out_jsonl is not None and out_jsonl.exists():
+            scheduled_ids = {g.game for g in specs}
+            records = []
+            for ln in out_jsonl.read_text(encoding="utf-8").splitlines():
+                if not ln.strip():
+                    continue
+                try:
+                    rec = json.loads(ln)
+                    if rec.get("game") in scheduled_ids:
+                        records.append(rec)
+                except json.JSONDecodeError:
+                    continue
+        else:
+            records = run_out["records"]
+
+        all_local = list(dict.fromkeys([*local_ids, *sorted(self.custom_opponent_ids)]))
+        mfit = LF.fit_multi_local(records, all_local, self.snapshot)
+
+        ref_elos = {
+            r["id"]: {"elo": r.get("snapshot_elo"), "elo_se": r.get("snapshot_elo_se")}
+            for r in self.resolved.reference_opponents
+            if r["id"] in self.opponent_ids
+        }
+        per_bot_runtime = {bid: _aggregate_runtime_stats(records, bid) for bid in all_local}
+        per_bot_diag = {
+            bid: build_diagnostic_analytics(
+                records,
+                bid,
+                bot_name=bid,
+                bot_meta=(run_out.get("bots") or {}).get(bid),
+                card_level=self.card_level,
+            )
+            for bid in all_local
+        }
+
+        mode_str = "specialist" if self.user_deck is not None else "generalist"
+        mode_detail = self.user_deck.name if self.user_deck is not None else f"{len(self.deck_slugs)} meta decks"
+        summary_data: dict[str, Any] = {
+            "kind": "multi_bot",
+            "unofficial_elo_estimate": True,
+            "mode": mode_str,
+            "mode_detail": mode_detail,
+            "snapshot_id": self.resolved.snapshot_id,
+            "snapshot_source": self.resolved.source,
+            "game_data": self.resolved.game_data,
+            "card_level": self.card_level,
+            "tower_level": self.card_level,
+            "decision_ticks": R.DECISION_TICKS,
+            "seed": self.seed,
+            "round_robin": bool(round_robin),
+            "games_scheduled": len(specs),
+            "local_bots": all_local,
+            "opponents": list(self.opponent_ids),
+            "reference_elos": ref_elos,
+            "ref_h2h_pct": _snapshot_ref_h2h_pct(self.snapshot, self.opponent_ids),
+            "deck_weights": {slug: round(float(p), 5) for slug, p in zip(self.deck_slugs, self.deck_probs)},
+            "per_bot_runtime": per_bot_runtime,
+            "per_bot_diagnostics": per_bot_diag,
+            **mfit,
+        }
+
+        res = MultiEvalResult(data=summary_data, records=records)
+        if out_dir is not None:
+            odir = Path(out_dir)
+            odir.mkdir(parents=True, exist_ok=True)
+            res.save_json(odir / "summary.json")
             if plots:
                 res.save_plots(odir)
         return res

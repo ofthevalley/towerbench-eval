@@ -343,7 +343,8 @@ def test_plotting_writes_pngs_and_pdf(tmp_path):
     }
     paths = PL.save_eval_plots(summary, tmp_path)
     names = {p.name for p in paths}
-    assert {"elo_ladder.png", "diagnostics.png", "deck_heatmap.png", "report.pdf"} <= names
+    expected_pdf = PL.pdf_filename_for(summary)
+    assert {"elo_ladder.png", "diagnostics.png", "deck_heatmap.png", expected_pdf} <= names
     assert all(p.stat().st_size > 1000 for p in paths)
 
 
@@ -468,6 +469,10 @@ def test_win_rate_primary_cli_and_pdf_report(tmp_path):
             "golemsmash-v1": {"wins": 2.0, "games": 4, "win_rate": 0.5, "ci95": [0.15, 0.85]},
             "crrl-ppo-724m-v1": {"wins": 3.0, "games": 4, "win_rate": 0.75, "ci95": [0.30, 0.95]},
         },
+        "ref_h2h_pct": {
+            "golemsmash-v1": {"crrl-ppo-724m-v1": 78},
+            "crrl-ppo-724m-v1": {"golemsmash-v1": 22},
+        },
         "deck_opponent_matrix": {
             "royal-hogs": {
                 "golemsmash-v1": {"wins": 2.0, "games": 2},
@@ -496,8 +501,9 @@ def test_win_rate_primary_cli_and_pdf_report(tmp_path):
         "outcomes": outcomes,
     }
     txt = EvalResult(data=data).format_text()
-    # Win-rate primary, W-L format, no win-rate CI, Estimated Elo for reference only with "may differ"
-    assert txt.index("Meta Win Rate:") < txt.index("Estimated Elo:")
+    # Win-rate primary (empirical first, Est. Field WR clearly separated), W-L format, Estimated Elo for reference only
+    assert txt.index("Win Rate:") < txt.index("Est. Field WR:") < txt.index("Estimated Elo:")
+    assert "62.5%" in txt and "69.5%" in txt
     assert "5W–3L" in txt
     assert "2W–2L" in txt
     assert "3W–1L" in txt
@@ -507,17 +513,115 @@ def test_win_rate_primary_cli_and_pdf_report(tmp_path):
     assert "Reference Elo" not in txt
 
     html = build_report_html(data, tmp_path)
-    # No KPI subtitles, no flavor card-sub captions, W-L records, clear Crown Margin + Heatmap + Page 2 cards
+    # No KPI subtitles, no card-sub captions, no FOR REFERENCE clutter, empirical Win Rate, W-L records
     assert 'class="kpi-sub' not in html
     assert 'class="card-sub' not in html
-    assert "FOR REFERENCE" in html
+    assert "FOR REFERENCE" not in html
+    assert "62.5%" in html
     assert "2W–2L" in html and "3W–1L" in html
     assert "[15.0–85.0%]" not in html
     assert "◀ Lost" in html and "Won ▶" in html
-    assert "Your Deck ↓" in html and "Opponent Bot →" in html
-    assert "Win Rate vs. Opponent's Deck" in html
-    assert "Game Phase &amp; Telemetry" in html
-    assert "Per-Decision Wall Time" in html
+    assert "Your Deck" in html and "Opponent Bot →" in html
+    assert "Matchups vs. Opponent's Deck" in html
+    assert "Elo-adjusted" in html
+    assert "Est. Elo" in html
+    assert "~1387 ± 86" in html and "(1301–1473)" not in html
+    assert "hm-row-loc" in html and "hm-local-cell" in html
+    assert "winning by 1 more crown" in html
+    assert "Runtime &amp; Gameplay Diagnostics" in html
+    assert "Game Phase Breakdown" in html and "Game Duration — Wins vs. Losses" in html
+    assert "made decisions in a median of" in html
+    assert "95%</strong> of ticks finished within" in html
+    assert "<th>Opponent Deck</th><th class=\"num\">Expected</th>" in html and "Actual (W–L)" in html and "Delta" in html
+    assert "The model won" in html
+    assert "0.03%" in html  # 1 run refusal / 4000 decisions
+
+    # Verify all dynamic diagnostic branches adapt to actual outcomes (never hardcoded!)
+    bad_outcomes = [
+        {
+            **outcomes[0],
+            "game": f"b{i}",
+            "seat": i % 2,
+            "y": 1.0 if (i % 2 == 0) else 0.0,  # 100% seat 0 vs 0% seat 1 -> 100 pp gap!
+            "ability_windows": 20,
+            "ability_plays": 0,  # 0 abilities pressed
+            "capped_wait_decisions": 50,
+            "decisions": 500,
+            "run_refusals": 5,  # 1.0% elevated refusals
+            "stalled": (i == 0),
+        }
+        for i in range(6)
+    ]
+    bad_data = {
+        **data,
+        "total_clean_games": 6,
+        "outcomes": bad_outcomes,
+        "runtime": {
+            **data["runtime"],
+            "latency_max_ms": 3450.0,
+            "hangs": 2,
+            "decisions": 3000,
+            "ability_windows": 120,
+            "ability_plays": 0,
+            "run_refusals": 30,
+        },
+        "diagnostics": {
+            "run_refusals": 30,
+            "stalled_games": 1,
+            "run_refusal_counts": {"INSUFFICIENT_ELIXIR": 25, "not_placed": 5},
+        },
+    }
+    bad_html = build_report_html(bad_data, tmp_path)
+    assert "Exceeded the" in bad_html and "3,000 ms" in bad_html
+    assert "Never pressed a Hero or Champion ability" in bad_html
+    assert "INSUFFICIENT_ELIXIR" in bad_html and "not_placed" in bad_html
+    assert "elevated rate may hurt win rate" in bad_html
+    assert "Opponent Bot →" in bad_html and "% of Games" in bad_html
+    assert "When you WIN" in bad_html and "When you LOSE" in bad_html
+    assert "check for a top/bottom coordinate-flip bug" in bad_html
+    assert "check whether the bot gets stuck outputting WAIT" in bad_html
+    assert "elevated elixir waste" in bad_html
+
+    # And verify 0 refusals renders cleanly without refusal boilerplate
+    zero_rref_data = {
+        **data,
+        "outcomes": [{**o, "run_refusals": 0} for o in outcomes],
+        "runtime": {**data["runtime"], "run_refusals": 0},
+        "diagnostics": {"run_refusals": 0, "stalled_games": 0, "run_refusal_counts": {}},
+    }
+    zero_html = build_report_html(zero_rref_data, tmp_path)
+    assert "Had <strong>0</strong> delayed execution refusals." in zero_html
+    assert "PLACEMENT_BLOCKED" not in zero_html
+
+    # Verify objective Elo-based adjustment (NO manual specialist exclusion!):
+    # Candidate (Elo 1400) plays a 1600-Elo 1-deck GolemSmash specialist (expected 24% -> actual 25% = +1%)
+    # plus a 1400-Elo generalist (expected 50% -> 90% vs golem, 10% vs x-bow, 50% vs hog-rider).
+    # All 60 golem games are kept (no exclusion), and golem lands in Best Matchups while x-bow is Hardest!
+    spec_outcomes = []
+    for i in range(40):
+        spec_outcomes.append({"game": f"s{i}", "seat": i % 2, "opp_id": "golemsmash-spec", "cand_deck": "hog-rider", "opp_deck": "golem", "y": 1.0 if i < 10 else 0.0, "cand_crowns": 1 if i < 10 else 0, "opp_crowns": 0 if i < 10 else 1, "duration_s": 210.0})
+    for i in range(20):
+        spec_outcomes.append({"game": f"gg{i}", "seat": i % 2, "opp_id": "gen-bot", "cand_deck": "hog-rider", "opp_deck": "golem", "y": 1.0 if i < 18 else 0.0, "cand_crowns": 1, "opp_crowns": 0, "duration_s": 210.0})
+        spec_outcomes.append({"game": f"gx{i}", "seat": i % 2, "opp_id": "gen-bot", "cand_deck": "hog-rider", "opp_deck": "x-bow", "y": 1.0 if i < 2 else 0.0, "cand_crowns": 0, "opp_crowns": 1, "duration_s": 210.0})
+        spec_outcomes.append({"game": f"gh{i}", "seat": i % 2, "opp_id": "gen-bot", "cand_deck": "hog-rider", "opp_deck": "hog-rider", "y": 1.0 if i < 10 else 0.0, "cand_crowns": 1, "opp_crowns": 0, "duration_s": 210.0})
+    spec_data = {
+        **data,
+        "elo": 1400.0,
+        "total_clean_games": len(spec_outcomes),
+        "reference_elos": {
+            "golemsmash-spec": {"elo": 1600.0, "elo_se": 20.0},
+            "gen-bot": {"elo": 1400.0, "elo_se": 20.0},
+        },
+        "per_opponent": {
+            "golemsmash-spec": {"wins": 10.0, "games": 40, "win_rate": 0.25},
+            "gen-bot": {"wins": 30.0, "games": 60, "win_rate": 0.5},
+        },
+        "outcomes": spec_outcomes,
+    }
+    spec_html = build_report_html(spec_data, tmp_path)
+    best_sec = spec_html.split("<h3>Strongest Against</h3>", 1)[1].split("<h3>Weakest Against</h3>", 1)[0]
+    hard_sec = spec_html.split("<h3>Weakest Against</h3>", 1)[1].split("</section>", 1)[0]
+    assert "golem" in best_sec and "(28–32)" in best_sec and "x-bow" in hard_sec
 
 
 def test_dynamic_opponent_presets_and_404_fallback(tmp_path, monkeypatch, capsys):
@@ -572,6 +676,38 @@ def test_dynamic_opponent_presets_and_404_fallback(tmp_path, monkeypatch, capsys
     entry_sel, _ = REF.select_reference_opponents(refs, "entry", cache_dir=tmp_path)
     assert [r["id"] for r in entry_sel] == ["bot-upper", "bot-mid-backup", "bot-low"]
 
+    # 1b. When a newer #1 strongest bot lands (even if older bots still carry default=True),
+    # `auto` always anchors Slot 1 at #1 and selects mid + lower-mid calibration tiers (not a 500-Elo floor)
+    refs_v4 = [
+        {
+            "id": "golemsmash-v4", "default": False, "status": "active", "runtime": "onnxruntime",
+            "adapter": "towerbench.bots.refs.golemsmash_v3:make", "snapshot_elo": 1700.0,
+            "weights_url": "https://example.invalid/v4.onnx",
+        },
+        {
+            "id": "golemsmash-v3", "default": True, "status": "active", "runtime": "onnxruntime",
+            "adapter": "towerbench.bots.refs.golemsmash_v3:make", "snapshot_elo": 1608.0,
+            "weights_url": "https://example.invalid/v3.onnx",
+        },
+        {
+            "id": "golemsmash-v1", "default": True, "status": "active", "runtime": "onnxruntime",
+            "adapter": "towerbench.bots.refs.golemsmash_v1:make", "snapshot_elo": 1513.0,
+            "weights_url": "https://example.invalid/v1.onnx",
+        },
+        {
+            "id": "kylmaro-entityv2", "default": True, "status": "active", "runtime": "torch",
+            "adapter": "towerbench.bots.refs.planc_entity:make_entityv2", "snapshot_elo": 1372.0,
+            "weights_url": "https://example.invalid/ent.pt",
+        },
+        {
+            "id": "rf-weak", "default": True, "status": "active", "runtime": "torch",
+            "adapter": "towerbench.bots.refs.royalefish_12m:make", "snapshot_elo": 1108.0,
+            "weights_url": "https://example.invalid/rf.pt",
+        },
+    ]
+    v4_sel, _ = REF.select_reference_opponents(refs_v4, "auto", cache_dir=tmp_path)
+    assert [r["id"] for r in v4_sel] == ["golemsmash-v4", "golemsmash-v3", "golemsmash-v1"]
+
     # 2. Client-side 404 fallback substitutes nearest-Elo active opponent (`bot-mid-backup` for `bot-upper`)
     ev = SDK.Evaluator.__new__(SDK.Evaluator)
     ev.tables = tmp_path
@@ -579,6 +715,7 @@ def test_dynamic_opponent_presets_and_404_fallback(tmp_path, monkeypatch, capsys
     ev.weights_dir = None
     ev.offline = False
     ev.opponent_warnings = []
+    ev.custom_opponent_ids = set()
     ev.resolved = REF.ResolvedSnapshot(
         data={"snapshot_id": "test", "reference_opponents": refs},
         source="cache",
@@ -602,6 +739,162 @@ def test_dynamic_opponent_presets_and_404_fallback(tmp_path, monkeypatch, capsys
     ids = {r["id"]: r for r in payload["opponents"]}
     assert "kylmaro-u280" in ids and ids["kylmaro-u280"]["status"] == "active"
     assert "crrl-ppo-724m-v1" in ids and ids["crrl-ppo-724m-v1"]["status"] == "withdrawn"
+
+
+def test_fit_multi_local_and_multibot_report(tmp_path):
+    snap = json.loads(FALLBACK_SNAP.read_text(encoding="utf-8"))
+    ref_id = snap["reference_opponents"][0]["id"]
+    decks = [d["slug"] for d in snap["decks"][:4]]
+    recs = []
+    # bot_a beats ref_id 14/20 and beats bot_b 15/20; bot_b beats ref_id 6/20
+    for i in range(20):
+        d0, d1 = decks[i % len(decks)], decks[(i + 1) % len(decks)]
+        recs.append({"bots": ["bot_a", ref_id], "decks": [d0, d1], "winner": 0 if i < 14 else 1})
+        recs.append({"bots": ["bot_b", ref_id], "decks": [d0, d1], "winner": 0 if i < 6 else 1})
+        recs.append({"bots": ["bot_a", "bot_b"], "decks": [d0, d1], "winner": 0 if i < 15 else 1})
+
+    mfit = LF.fit_multi_local(recs, ["bot_a", "bot_b"], snap)
+    assert mfit["calibrated"] is True
+    assert mfit["bots"]["bot_a"]["elo"] > mfit["bots"]["bot_b"]["elo"]
+    assert mfit["h2h"]["bot_a"]["bot_b"]["games"] == 20
+    assert mfit["h2h"]["bot_a"]["bot_b"]["wins"] == 15.0
+
+    # Verify multi-bot HTML + self-identifying PDF filename
+    summary = {
+        "kind": "multi_bot",
+        "mode": "generalist",
+        "mode_detail": "20 meta decks",
+        "snapshot_id": "17.456.261213-20261224",
+        "game_data": "17.456.261213",
+        "card_level": 11,
+        "seed": 42,
+        "round_robin": True,
+        "local_bots": ["bot_a", "bot_b"],
+        "reference_elos": {ref_id: {"elo": snap["reference_opponents"][0]["snapshot_elo"], "elo_se": 18.0}},
+        "per_bot_runtime": {
+            "bot_a": {"latency_p50_ms": 12.0, "latency_p95_ms": 18.0, "hangs": 0, "illegal_actions": 0, "bot_errors": 0, "faults": 0},
+            "bot_b": {"latency_p50_ms": 15.0, "latency_p95_ms": 22.0, "hangs": 0, "illegal_actions": 0, "bot_errors": 0, "faults": 0},
+        },
+        "per_bot_diagnostics": {
+            "bot_a": {"seats": [{"win_rate": 0.72}, {"win_rate": 0.73}], "plays_per_game": 35.0, "ability_plays": 10, "ability_windows": 500, "decisions": 30000, "run_refusals": 3, "run_refusal_counts": {"PLACEMENT_BLOCKED": 3}},
+            "bot_b": {"seats": [{"win_rate": 0.28}, {"win_rate": 0.27}], "plays_per_game": 31.0, "ability_plays": 5, "ability_windows": 500, "decisions": 30000, "run_refusals": 0, "run_refusal_counts": {}},
+        },
+        **mfit,
+    }
+    pdf_name = PL.pdf_filename_for(summary)
+    assert pdf_name == "tb_arena_2bots_60g_1224.pdf"
+    html_out = PL.build_multibot_report_html(summary, tmp_path)
+    assert 'class="kpi-sub' not in html_out
+    assert 'class="card-sub' not in html_out
+    assert "Head-to-Head Win Rate" in html_out
+    assert "bot_a" in html_out and "bot_b" in html_out
+    assert "PLACEMENT_BLOCKED" in html_out
+
+
+def test_level_adapted_bot_rescales_hp_and_preserves_sentinels():
+    from types import SimpleNamespace
+    from towerbench import sdk as SDK
+    from towerbench.bots import Bot, Game
+
+    seen = {}
+
+    class _Recorder(Bot):
+        needs_fields = True
+        hidden_reads = ("enemy.ability.champion.true",)
+
+        def bind(self, vector, registry=None):
+            self.vector = vector
+            seen["card_level"] = vector.card_level
+            seen["meta_level"] = vector.metadata["config"]["level"]
+
+        def begin(self, env, seat, game):
+            seen["game"] = game
+
+        def act(self, envs, seats):
+            seen["obs"] = self.vector.observations[envs, seats].copy()
+            seen["fields"] = self.vector.fields[envs].copy()
+            return np.zeros(len(envs), dtype=np.int32)
+
+    inner = _Recorder()
+    wrapped = SDK._LevelAdaptedBot(inner, sim_level=16, target_level=11)
+    assert wrapped.needs_fields is True
+    assert wrapped.hidden_reads == ("enemy.ability.champion.true",)
+
+    schema = SimpleNamespace(
+        header={"own_king_hp": (0,), "enemy_left_hp": (1,), "own_tower_level": (2,), "hand_level": (12, 13, 14, 15)},
+        entity={"hp": 0, "max_hp": 1, "shield": 2, "level": 3},
+        header_ints=4,
+        entity_ints=4,
+        max_entities=2,
+    )
+    obs = np.zeros((1, 2, 16), dtype=np.int32)
+    obs[0, 0] = [7769, 4915, 16, 0, -1, 1611, -1, 16, 1611, 1611, 483, 16, 16, 16, 16, 16]
+    fields = np.array([[7769, 4915, -1, 1611, 483, 16, 999]], dtype=np.int32)
+    fake_reg = SimpleNamespace(
+        fields={
+            "tower.hp": SimpleNamespace(offset=0, size=2, units="hp", alias_of=None),
+            "entity.hp": SimpleNamespace(offset=2, size=2, units="hp", alias_of=None),
+            "entity.shield": SimpleNamespace(offset=4, size=1, units="hp", alias_of=None),
+            "entity.level": SimpleNamespace(offset=5, size=1, units="level", alias_of=None),
+            "clock.tick": SimpleNamespace(offset=6, size=1, units="tick", alias_of=None),
+        }
+    )
+    fake_view = SimpleNamespace(
+        schema=schema,
+        observations=obs,
+        fields=fields,
+        metadata={"config": {"level": 16, "tower_level": 16}},
+    )
+
+    wrapped.bind(fake_view, fake_reg)
+    assert seen["card_level"] == 11 and seen["meta_level"] == 11
+
+    wrapped.begin(
+        0,
+        0,
+        Game(
+            game="g0",
+            seat=0,
+            deck=("Knight",) * 8,
+            slots=(0,) * 8,
+            tower="King_PrincessTowers",
+            opponent_tower="King_PrincessTowers",
+            card_level=16,
+            tower_level=16,
+        ),
+    )
+    assert seen["game"].card_level == 11 and seen["game"].tower_level == 11
+
+    wrapped.act(np.array([0], dtype=np.int32), np.array([0], dtype=np.int32))
+    out = seen["obs"][0]
+    # 1.10 ** -5 ≈ 0.62092 -> 7769 -> ~4824, 1611 -> ~1000, -1 sentinels untouched, levels -> 11
+    assert abs(int(out[0]) - 4824) <= 2
+    assert abs(int(out[1]) - 3052) <= 2
+    assert int(out[2]) == 11
+    assert int(out[4]) == -1 and int(out[6]) == -1  # sentinels preserved
+    assert abs(int(out[5]) - 1000) <= 2
+    assert abs(int(out[10]) - 300) <= 2
+    assert all(int(out[k]) == 11 for k in (7, 11, 12, 13, 14, 15))
+    # Fields block rescaled too, preserving -1 sentinel and non-hp clock.tick
+    fout = seen["fields"][0]
+    assert abs(int(fout[0]) - 4824) <= 2
+    assert abs(int(fout[1]) - 3052) <= 2
+    assert int(fout[2]) == -1
+    assert abs(int(fout[3]) - 1000) <= 2
+    assert abs(int(fout[4]) - 300) <= 2
+    assert int(fout[5]) == 11
+    assert int(fout[6]) == 999
+    # Original buffers must not be mutated
+    assert int(obs[0, 0, 0]) == 7769
+    assert int(fields[0, 0]) == 7769
+
+    # Also verify exact integer ref_h2h_pct extraction from fallback snapshot
+    snap = json.loads(FALLBACK_SNAP.read_text(encoding="utf-8"))
+    pct = SDK._snapshot_ref_h2h_pct(snap, ["golemsmash-v1", "kylmaro-u280"])
+    assert pct["golemsmash-v1"]["kylmaro-u280"] == 67
+    assert pct["kylmaro-u280"]["golemsmash-v1"] == 33
+
+
 
 
 

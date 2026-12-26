@@ -132,7 +132,7 @@ import towerbench as tb
 
 evaluator = tb.Evaluator(
     deck=None,            # None = Generalist; or deck JSON path / dict / Supercell link for Specialist
-    opponents="default",
+    opponents="auto",
     budget="fast",        # or explicit games=120
     seed=42,              # fixed schedule across training steps
     snapshot="auto",      # matches local crforge game-data version; or pin an exact snapshot ID
@@ -144,11 +144,12 @@ for step in training_loop():
         wandb.log(res.metrics(), step=step)
 ```
 
-`res.metrics()` returns a flat dictionary:
-- `eval/elo`, `eval/elo_se`, `eval/elo_lo`, `eval/elo_hi`
-- `eval/win_rate`, `eval/illegal_rate`
-- `eval/latency_p50_ms`, `eval/non_wait_p50_ms`, `eval/hero_ability_rate`
-- Per-opponent win rates
+`res.metrics()` returns a flat, non-redundant dictionary ready for W&B / TensorBoard:
+- **Strength:** `eval/elo`, `eval/elo_se`, `eval/elo_ci95_lo`, `eval/elo_ci95_hi`, `eval/wins`, `eval/losses`, `eval/projected_field_win_rate` *(Elo-projected vs. full leaderboard)*
+- **Gameplay:** `eval/mean_crown_diff`, `eval/median_duration_s`, `eval/median_plays_per_game`, `eval/ability_plays_per_game`, `eval/elixir_leaked_per_game` *(Clash Royale elixir units leaked/game)*
+- **Seat balance:** `eval/seat0_wins`, `eval/seat0_losses`, `eval/seat1_wins`, `eval/seat1_losses`
+- **Health & latency:** `eval/illegal_rate`, `eval/run_refusals`, `eval/hangs`, `eval/stalled_games`, `eval/latency_p50_ms`, `eval/non_wait_p50_ms`
+- **Matchup W/L counts:** `eval/vs_<opp>_{wins,losses}`, `eval/deck/<deck>_{wins,losses}`, `eval/vs_deck/<deck>_{wins,losses}`
 
 ### Automated Keep-or-Revert Loops
 
@@ -187,28 +188,82 @@ towerbench opponents
 ```
 
 - **Presets (`--opponents`):**
-  - `auto` *(default)*: balanced 3-bot bracket across active runnable opponents in `latest.json`
+  - `auto` *(default)*: 3-bot bracket anchored on the #1 strongest active opponent plus mid-range and calibration tiers (updates automatically as stronger models top the leaderboard)
   - `top` / `mid` / `entry`: top, middle, or entry-tier 3-bot bracket by Elo
   - `onnx`: ONNX-only opponents (works when PyTorch is not installed)
   - `all`: all active runnable opponents in the snapshot
-- **Explicit subset:** `--opponents golemsmash-v1,kylmaro-u280` pins exact opponents for deterministic comparisons. Local calibration works on any subset of reference opponents.
+- **Explicit subset & mixed local opponents:** Pass `--opponents golemsmash-v1,kylmaro-u280` to pin exact reference opponents, or mix presets with your own local checkpoints using `alias=module:fn` syntax (e.g. `--opponents auto,v15=ckpts:v15,furnace=ckpts:u280_furnace`). Any custom local opponents played alongside official references automatically receive anchored Elo ± CI estimates and a `LOCAL` badge in reports.
 - **Withdrawn / 404 fallback:** Snapshots check upstream weight URLs daily and mark definitively gone (`404`/`410`) releases as `withdrawn`. If a preset opponent fails to download at runtime (and isn't already cached locally), `towerbench eval` warns and automatically substitutes the nearest-Elo active opponent instead of failing.
-- **Custom local opponent:** `--opponent my_bot:make_prev` runs direct seat-swapped games against a previous checkpoint or any user-supplied bot.
+- **Custom local opponent (1v1):** `--opponent my_bot:make_prev` runs direct seat-swapped games against a single previous checkpoint or user-supplied bot.
 - **Local weight cache:** Pass `--weights-dir /path/to/weights` to load pre-downloaded reference weights without network access (pair with `--offline`).
 
-### Custom Card & Tower Level (`test` / `head_to_head`)
+---
 
-All calibrated `towerbench eval` runs and official leaderboard matches use **Level 11 (Tournament Standard)** for both cards and towers (matching `crforge`'s `EnvConfig.DEFAULT`). If you are developing a model trained at another level (for example, Level 16 Path of Legends), you can override the card and tower level during local diagnostics or checkpoint-vs-checkpoint comparisons:
+## Multi-Bot & Checkpoint Evaluation (`--bots` / `evaluate_many`)
+
+To benchmark multiple checkpoints, architectures, or league variants together in a single run, pass `--bots` (using `module:fn` or `alias=module:fn` syntax). TowerBench plays a paired round-robin across your local bots (plus optional snapshot reference anchors for calibrated Elo) and generates a 2-page report with a **joint Elo ladder** and a color-coded **Bot × Bot Head-to-Head W/L Matrix** built from 100% locally measured games:
+
+```bash
+# Round-robin across 3 checkpoints + official reference anchors for calibrated Elo
+towerbench eval \
+  --bots r480=ckpts:r480,r320=ckpts:r320,v15=ckpts:v15 \
+  --opponents auto \
+  --games-per-pair 60 \
+  --out ./arena_report --plots
+
+# Pure local round-robin (no reference downloads; relative Elo centered at 1200)
+towerbench eval \
+  --bots r480=ckpts:r480,r320=ckpts:r320,v15=ckpts:v15 \
+  --opponents none \
+  --games-per-pair 100 \
+  --out ./local_rr --plots
+
+# Evaluate multiple checkpoints against reference anchors only (skip local-vs-local games)
+towerbench eval \
+  --bots r480=ckpts:r480,r320=ckpts:r320 \
+  --opponents auto --no-round-robin \
+  --games-per-pair 60 --out ./vs_refs --plots
+```
+
+From Python:
+
+```python
+import towerbench as tb
+
+evaluator = tb.Evaluator(opponents="auto", seed=42)
+res = evaluator.evaluate_many(
+    {"r480": make_r480, "r320": make_r320, "v15": make_v15},
+    round_robin=True,
+    games_per_pair=60,
+    out_dir="./arena_report",
+    plots=True,
+)
+print(res.format_text())
+# Access joint Elo estimates and full local H2H W/L matrix:
+# res.bots["r480"]["elo"], res.h2h["r480"]["v15"]
+```
+
+With `--plots`, PDF reports are saved with concise, self-identifying filenames (`tb_<bot>_<games>g_<MMDD>.pdf` for single-bot runs, `tb_arena_<N>bots_<games>g_<MMDD>.pdf` for multi-bot runs) alongside `report.html`.
+
+### Custom Card & Tower Level (`test`, `eval`, `head_to_head`)
+
+All official leaderboard matches use **Level 11 (Tournament Standard)** for both cards and towers (matching `crforge`'s `EnvConfig.DEFAULT`). If you are developing a model trained at another level (for example, **Level 16 Path of Legends**), pass `--level 16` to `towerbench test`, `towerbench eval`, or `tb.Evaluator(..., level=16)`:
 
 ```bash
 towerbench test --bot my_bot:make --level 16
+towerbench eval --bot my_bot:make --level 16 --budget standard --out ./tb_lvl16 --plots
 ```
 
 ```python
 import towerbench as tb
 
-res = tb.head_to_head("my_bot:make_v2", "my_bot:make_v1", games=100, level=16)
+evaluator = tb.Evaluator(budget="standard", level=16, seed=42)
+res = evaluator.evaluate("my_bot:make", out_dir="./tb_lvl16", plots=True)
+
+h2h = tb.head_to_head("my_bot:make_v2", "my_bot:make_v1", games=100, level=16)
 ```
+
+When `--level` differs from 11, the simulator and your candidate bot run at the exact requested level (e.g. Level 16), while built-in Level-11 reference opponents automatically receive level-normalized HP/shield observations (`1.10 ** (11 - level)`) so they play at full strength and Win Rate / Estimated Elo remain directly interpretable.
 
 ---
 

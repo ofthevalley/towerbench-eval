@@ -184,10 +184,21 @@ def hardware() -> dict:
                 break
     except OSError:
         pass
+    if platform.system() == "Darwin" and (not cpu or cpu.lower() in ("arm", "arm64", "i386")):
+        try:
+            q_cpu = subprocess.run(
+                ["sysctl", "-n", "machdep.cpu.brand_string"],
+                capture_output=True, text=True, timeout=5,
+            )
+            brand = q_cpu.stdout.strip()
+            if q_cpu.returncode == 0 and brand:
+                cpu = brand
+        except (OSError, subprocess.SubprocessError):
+            pass
     try:
         cores = sorted(os.sched_getaffinity(0))
     except AttributeError:
-        cores = None
+        cores = os.cpu_count()
     gpu = None
     if os.environ.get("CUDA_VISIBLE_DEVICES", "x") not in ("", "-1"):
         try:
@@ -381,6 +392,7 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
                              "first_play_tick": [None, None],
                              "last_played_card": [None, None],
                              "capped_wait_decisions": [0, 0], "capped_wait_streak": [0, 0],
+                             "elixir_leaked": [0.0, 0.0],
                              "max_capped_wait_streak": [0, 0], "cur_streak_start": [None, None],
                              "stall_start_tick": [None, None], "stall_event": [None, None],
                              "bot_errors": [0, 0], "error_msgs": [], "t0": time.time(),
@@ -552,6 +564,10 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
                                 streak = recs[i]["capped_wait_streak"][seat] + 1
                                 recs[i]["capped_wait_streak"][seat] = streak
                                 recs[i]["capped_wait_decisions"][seat] += 1
+                                # Exact Clash Royale elixir leak in elixir units (1x <2:00, 2x 2:00-4:00, 3x >=4:00)
+                                t_bat_s = max(0.0, (int(ticks[i]) - 80) * 0.05)
+                                e_mult = 1.0 if t_bat_s < 120.0 else (2.0 if t_bat_s < 240.0 else 3.0)
+                                recs[i]["elixir_leaked"][seat] += (e_mult / 2.8) * (R.DECISION_TICKS * 0.05)
                                 if streak == 1:
                                     recs[i]["cur_streak_start"][seat] = int(ticks[i])
                                 if streak > recs[i]["max_capped_wait_streak"][seat]:
@@ -638,6 +654,7 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
                         "tile_stats": r["tile_stats"],
                         "first_play_tick": r["first_play_tick"],
                         "capped_wait_decisions": r["capped_wait_decisions"],
+                        "elixir_leaked": [round(float(r["elixir_leaked"][0]), 2), round(float(r["elixir_leaked"][1]), 2)],
                         "max_capped_wait_streak": r["max_capped_wait_streak"],
                         "capped_wait_tail": r["capped_wait_streak"],
                         "stall_start_tick": r["stall_start_tick"],

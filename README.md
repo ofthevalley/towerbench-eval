@@ -7,7 +7,7 @@
 ## Features
 
 - **Diagnostic checks** (`towerbench test`): Verifies interface compliance, action-mask legality, seat symmetry, card/Evolution/Champion-ability handling, state-reset hygiene, fair-play boundary, and decision latency before committing compute to training or evaluation.
-- **Local evaluation** (`towerbench eval`): Evaluates a bot as a **Specialist** (on a user-supplied deck) or a **Generalist** (across a top-ladder meta deck pool) against a configurable pool of frozen reference opponents, reporting Meta Win Rate, head-to-head W–L records, and a reference Estimated Elo.
+- **Local evaluation** (`towerbench eval`): Evaluates a bot as a **Specialist** (on a user-supplied deck) or a **Generalist** (across a top-ladder meta deck pool) against a configurable pool of frozen reference opponents, reporting empirical Win Rate, head-to-head W–L records, projected field Win Rate, and a reference Estimated Elo.
 - **Metrics:** Outputs structured JSON metrics, interactive HTML/PDF analytics dashboards, and JSONL failure replays for diagnosing mistakes and training better models.
 - **Programmable Python SDK** (`import towerbench as tb`): Integrates directly into training loops (W&B / TensorBoard logging with fixed seeds for smoother Elo curves) and automated keep-or-revert experiment loops (machine-readable JSON output and deterministic exit codes).
 
@@ -67,7 +67,13 @@ Exit code is `0` on pass and `1` on hard failure (`--strict` also fails on warni
 
 ```bash
 # Generalist evaluation (fast = 60, standard = 180 [default], thorough = 600, or --games N)
-towerbench eval --bot my_bot:make --budget standard --out ./tb_report --plots --save-failures 5
+towerbench eval --bot my_bot:make --name "my-bot-r480" --budget standard --out ./tb_report --plots --save-failures 5
+
+# Mix official reference anchors with your own local checkpoints (anchored Elo ± CI for all)
+towerbench eval --bot my_bot:make --opponents auto,v15=my_bot:make_v15 --budget standard --out ./tb_report --plots
+
+# Multi-bot / checkpoint round-robin + Bot × Bot H2H W/L Matrix
+towerbench eval --bots r480=ckpts:r480,r320=ckpts:r320,v15=ckpts:v15 --opponents auto --games-per-pair 60 --out ./arena --plots
 
 # Specialist evaluation (deck JSON, Supercell share link, or Supercell API JSON)
 towerbench eval --bot my_bot:make --deck ./my_deck.json --budget standard
@@ -76,25 +82,26 @@ towerbench eval --bot my_bot:make --deck ./my_deck.json --budget standard
 Example terminal summary (illustrative 180-game `--budget standard` run):
 
 ```text
-TowerBench Local Eval — snapshot 17.456.261213-20261221
-Mode: Generalist (20 meta decks) | Level 11 (cards & towers) | Games: 180 clean (101W–79L)
+TowerBench Local Eval — snapshot 17.456.261213-20261226
+Mode: Generalist (20 meta decks) | Level 11 (cards & towers) | Games: 180 clean (104W–76L)
 
-  Meta Win Rate:    56.8%   (101W–79L across 3 reference opponents)
+  Win Rate:         57.8%   (104W–76L across 3 opponents)
+  Est. Field WR:    85.4%   (projected vs full leaderboard)
 
-  Head-to-Head vs Reference Opponents:
-    vs golemsmash-v1                     16W–44L     26.7%
-    vs crrl-ppo-724m-v1                  34W–26L     56.7%
-    vs royalefish-general-12m-v424k-r2   51W–9L      85.0%
+  Head-to-Head vs Opponents:
+    vs golemsmash-v3                     22W–38L     36.7%
+    vs golemsmash-v1                     35W–25L     58.3%
+    vs kylmaro-entityv2                  47W–13L     78.3%
 
-  Estimated Elo:    ~1334   (95% CI: 1282 .. 1386)  [for reference only]
+  Estimated Elo:    ~1554   (95% CI: 1500 .. 1608)  [for reference only]
     Local fixed-reference Elo & CIs may differ from the live leaderboard as the roster and game counts evolve.
 
-  Latency (p50):    24.6 ms overall | 27.1 ms non-WAIT | 0 hangs (>3.0s)
+  Latency (p50):    18.4 ms overall | 17.9 ms non-WAIT | 0 hangs (>3.0s)
 
-Saved ./tb_report/summary.json, ./tb_report/diagnostics.txt, ./tb_report/report.html, ./tb_report/report.pdf, 5 JSONL replays in ./tb_report/replays/
+Saved ./tb_report/summary.json, ./tb_report/diagnostics.txt, ./tb_report/report.html, ./tb_report/tb_my-bot-v2_180g_1226.pdf, 5 JSONL replays in ./tb_report/replays/
 ```
 
-Local evaluations prioritize **Meta Win Rate** and **head-to-head W–L records** against frozen reference checkpoints, with **Estimated Elo & 95% CI** reported for reference only. With `--plots`, the toolkit writes a self-contained `report.html` dashboard, print-ready 2-page `report.pdf`, and PNG charts.
+Local evaluations prioritize **empirical Win Rate** and **head-to-head W–L records** against frozen reference checkpoints, with **Est. Field WR** and **Estimated Elo (95% CI)** reported for reference. With `--plots`, the toolkit writes a self-contained `report.html` dashboard, print-ready PDF report (`tb_<bot>_<N>g_<MMDD>.pdf`), and PNG charts.
 
 
 ## Python SDK
@@ -121,13 +128,14 @@ For paired checkpoint comparisons (`compare()`, `head_to_head()`), `--json` pipe
 
 | Reference Opponent | Default | # Params | Runtime | License |
 |---|:---:|---:|---|---|
+| **`golemsmash-v3`** | Yes | 17.8M | ONNX | MIT |
 | **`golemsmash-v1`** | Yes | 8.5M | ONNX | MIT |
-| **`kylmaro-u280`** | Yes | 13.3M | PyTorch | MIT |
-| **`kylmaro-entityv2`** | Optional | 13.3M | PyTorch | MIT |
-| **`royalefish-general-12m-v424k-r2`** | Yes | 12.8M | PyTorch | Apache-2.0 |
+| **`kylmaro-entityv2`** | Yes | 13.3M | PyTorch | MIT |
+| **`kylmaro-u280`** | Optional | 13.3M | PyTorch | MIT |
+| **`royalefish-general-12m-v424k-r2`** | Optional | 12.8M | PyTorch | Apache-2.0 |
 
 Pass `--opponents` to choose a preset or explicit list:
-- `auto` *(default)*: balanced 3-bot bracket across active runnable opponents in the current snapshot
+- `auto` *(default)*: 3-bot bracket anchored on the #1 strongest active opponent plus mid-range and calibration tiers (updates automatically as stronger models top the leaderboard)
 - `top` / `mid` / `entry`: top, middle, or entry-tier 3-bot bracket by Elo
 - `onnx`: ONNX-only opponents (no PyTorch required)
 - `all`: all active runnable opponents in the snapshot

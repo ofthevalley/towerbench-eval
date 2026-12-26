@@ -640,31 +640,42 @@ def is_reference_runnable(
 
 
 def _pick_balanced_bracket(candidates: list[dict[str, Any]], k: int = 3) -> list[dict[str, Any]]:
-    """Pick up to ``k`` opponents evenly spanning the Elo range of ``candidates``."""
+    """Pick up to ``k`` opponents anchored at the strongest bot + mid and calibration tiers.
+
+    Always includes the #1 highest-Elo active runnable opponent so strong new models (even
+    stronger than the current leaderboard leader) are tested against the ceiling rather than
+    saturating at 100% against weaker anchors. Remaining slots target ~120 and ~220 Elo below
+    the #1 anchor (avoiding 400–500 Elo stomp opponents unless no closer anchors exist).
+    """
     ordered = sorted(candidates, key=lambda r: float(r.get("snapshot_elo") or 1200.0), reverse=True)
     if len(ordered) <= k:
         return ordered
-    # Prefer entries explicitly marked default=True first; fill evenly across Elo tiers if needed
+    top = ordered[0]
+    top_elo = float(top.get("snapshot_elo") or 1200.0)
+    # If the snapshot explicitly curates >=k defaults AND already includes the #1 strongest bot, honor it
     defaults = [r for r in ordered if r.get("default", False)]
-    if len(defaults) >= k:
+    if len(defaults) >= k and defaults[0]["id"] == top["id"]:
         return defaults[:k]
-    chosen = list(defaults)
-    chosen_ids = {r["id"] for r in chosen}
-    # Evenly spaced target indices across ordered ladder
-    target_idxs = [round(i * (len(ordered) - 1) / max(k - 1, 1)) for i in range(k)]
-    for idx in target_idxs:
-        if len(chosen) >= k:
+
+    chosen: list[dict[str, Any]] = [top]
+    chosen_ids = {top["id"]}
+    # Target spacing below #1: ~120 Elo (upper-mid) and ~220 Elo (lower-mid calibration floor)
+    step = 115.0 if k <= 3 else (240.0 / max(k - 1, 1))
+    targets = [top_elo - step * i for i in range(1, k)]
+    for target in targets:
+        rem = [r for r in ordered if r["id"] not in chosen_ids]
+        if not rem:
             break
-        cand = ordered[idx]
-        if cand["id"] not in chosen_ids:
-            chosen.append(cand)
-            chosen_ids.add(cand["id"])
-    for cand in ordered:
-        if len(chosen) >= k:
-            break
-        if cand["id"] not in chosen_ids:
-            chosen.append(cand)
-            chosen_ids.add(cand["id"])
+        best = min(
+            rem,
+            key=lambda r: (
+                abs(float(r.get("snapshot_elo") or 1200.0) - target),
+                0 if r.get("default", False) else 1,
+                -float(r.get("snapshot_elo") or 1200.0),
+            ),
+        )
+        chosen.append(best)
+        chosen_ids.add(best["id"])
     chosen.sort(key=lambda r: float(r.get("snapshot_elo") or 1200.0), reverse=True)
     return chosen
 

@@ -45,6 +45,9 @@ def cmd_test(a) -> int:
 
 
 def cmd_eval(a) -> int:
+    if not a.bot and not a.bots:
+        print("error: one of --bot or --bots is required", file=sys.stderr)
+        return 2
     opps = a.opponent if a.opponent else a.opponents
     log_stream = sys.stderr if (not a.quiet and a.json != "-") else None
     ev = sdk.Evaluator(
@@ -54,6 +57,7 @@ def cmd_eval(a) -> int:
         games=a.games,
         seed=a.seed,
         snapshot=a.snapshot,
+        level=a.level,
         install=a.install,
         tables=a.tables,
         envs=a.envs,
@@ -63,7 +67,37 @@ def cmd_eval(a) -> int:
         allow_mismatch=a.allow_mismatch,
         jvm_args=a.jvm_arg or [],
     )
-    res = ev.evaluate(a.bot, name=a.bot, out_dir=a.out, plots=a.plots, resume=a.resume, log=log_stream)
+    if a.bots:
+        bot_list = [x.strip() for x in a.bots.split(",") if x.strip()]
+        res = ev.evaluate_many(
+            bot_list,
+            round_robin=not a.no_round_robin,
+            games_per_pair=a.games_per_pair,
+            out_dir=a.out,
+            plots=a.plots,
+            resume=a.resume,
+            log=log_stream,
+        )
+        if a.json == "-":
+            _emit_json(res.summary(), "-")
+        else:
+            if not a.quiet:
+                print(res.format_text())
+                if a.out:
+                    extras = []
+                    if a.plots:
+                        extras.append(f"{a.out}/report.html")
+                        pdfs = [p for p in res.plots if p.suffix == ".pdf" and p.exists()]
+                        for pf in pdfs:
+                            extras.append(f"{a.out}/{pf.name}")
+                    tail = (", " + ", ".join(extras)) if extras else ""
+                    print(f"\nSaved {a.out}/summary.json{tail}")
+            if a.json:
+                _emit_json(res.summary(), a.json)
+        return 0
+
+    bot_display = a.name or a.bot
+    res = ev.evaluate(a.bot, name=bot_display, out_dir=a.out, plots=a.plots, resume=a.resume, log=log_stream)
     if a.json == "-":
         _emit_json(res.summary(), "-")
     else:
@@ -75,8 +109,9 @@ def cmd_eval(a) -> int:
                     extras.append(f"{a.out}/diagnostics.txt")
                 if a.plots:
                     extras.append(f"{a.out}/report.html")
-                    if (Path(a.out) / "report.pdf").exists():
-                        extras.append(f"{a.out}/report.pdf")
+                    pdfs = [p for p in res.plots if p.suffix == ".pdf" and p.exists()]
+                    for pf in pdfs:
+                        extras.append(f"{a.out}/{pf.name}")
                 if res.failure_replays:
                     n_rep = len(res.failure_replays)
                     noun = "replay" if n_rep == 1 else "replays"
@@ -186,14 +221,23 @@ def add_sdk_subcommands(sub) -> None:
     p_test.add_argument("--quiet", action="store_true")
     p_test.set_defaults(fn=cmd_test)
 
-    p_eval = sub.add_parser("eval", help="evaluate a bot as Specialist or Generalist against reference opponents")
-    p_eval.add_argument("--bot", required=True, help="bot factory in module:function syntax")
+    p_eval = sub.add_parser("eval", help="evaluate one or more bots as Specialist or Generalist against reference opponents")
+    p_eval.add_argument("--bot", default=None, help="single bot factory in module:function syntax")
+    p_eval.add_argument("--name", default=None, help="display name for --bot in reports and PDF filename")
+    p_eval.add_argument("--bots", default=None,
+                        help="comma-separated local bots for multi-bot eval (module:fn or alias=module:fn)")
+    p_eval.add_argument("--no-round-robin", action="store_true",
+                        help="in --bots mode, play local bots only against --opponents (skip local-vs-local games)")
+    p_eval.add_argument("--games-per-pair", type=int, default=None,
+                        help="in --bots mode, exact paired games per matchup (must be even)")
     p_eval.add_argument("--deck", default=None, help="specialist deck (crforge JSON, Supercell URL, or API JSON)")
+    p_eval.add_argument("--level", type=int, default=None,
+                        help="card and tower level (default: 11 Tournament Standard; e.g. 16 for Path of Legends; Level-11 refs auto-adapt)")
     p_eval.add_argument("--budget", choices=list(sdk.BUDGET_GAMES), default="standard",
                         help="preset game count: fast (60), standard (180), thorough (600)")
     p_eval.add_argument("--games", type=int, default=None, help="exact game count override (takes precedence over --budget)")
     p_eval.add_argument("--opponents", default="auto",
-                        help="auto | top | mid | entry | onnx | all | comma-separated reference IDs")
+                        help="auto | top | mid | entry | onnx | all | none | comma-separated refs and/or alias=module:fn")
     p_eval.add_argument("--opponent", default=None, help="custom local opponent factory (module:function) for head-to-head")
     p_eval.add_argument("--seed", type=int, default=42)
     p_eval.add_argument("--snapshot", default="auto", help="auto | <game_data> | <snapshot_id> | path/to/snapshot.json")
@@ -205,7 +249,7 @@ def add_sdk_subcommands(sub) -> None:
     p_eval.add_argument("--envs", type=int, default=8)
     p_eval.add_argument("--out", default=None, help="output directory for summary.json, plots, and failure replays")
     p_eval.add_argument("--resume", action="store_true", help="resume an interrupted run in --out by skipping completed games")
-    p_eval.add_argument("--plots", action="store_true", help="write PNG charts and combined report.pdf into --out")
+    p_eval.add_argument("--plots", action="store_true", help="write HTML dashboard, self-identifying PDF, and PNG charts into --out")
     p_eval.add_argument("--save-failures", type=int, default=5, help="number of worst-loss/fault JSONL replays to save")
     p_eval.add_argument("-v", "--diagnostics", action="store_true",
                         help="always print the copy-paste diagnostic analytics report (printed automatically when adapter issues are detected)")

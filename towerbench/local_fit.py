@@ -136,6 +136,9 @@ def _extract_cand_games(records: list[dict[str, Any]], candidate_id: str) -> lis
         cwd = rec.get("capped_wait_decisions")
         if isinstance(cwd, (list, tuple)) and len(cwd) == 2 and cwd[seat] is not None:
             row["capped_wait_decisions"] = int(cwd[seat])
+        eleak = rec.get("elixir_leaked")
+        if isinstance(eleak, (list, tuple)) and len(eleak) == 2 and eleak[seat] is not None:
+            row["elixir_leaked"] = round(float(eleak[seat]), 2)
         decs = rec.get("decisions")
         if isinstance(decs, (list, tuple)) and len(decs) == 2 and decs[seat] is not None:
             row["decisions"] = int(decs[seat])
@@ -678,3 +681,293 @@ def head_to_head_stats(
         "p_value": round(p_val, 6),
         "improved": improved,
     }
+
+
+def fit_multi_local(
+    records: list[dict[str, Any]],
+    local_bot_ids: list[str],
+    snapshot: dict[str, Any],
+    *,
+    sa: float = 3.0,
+    iters: int = 40,
+) -> dict[str, Any]:
+    """Joint Bradley-Terry fit for multiple local bots/custom opponents anchored to snapshot refs.
+
+    Supports both:
+    - Anchored calibration when local bots play official snapshot references (directly or transitively
+      through another local bot that played official references).
+    - Pure relative calibration (centered at ``baseline_rating``) when no official references were played.
+
+    Returns per-bot Elo/CI estimates and a symmetric pairwise ``h2h`` dictionary across all bots.
+    """
+    post = snapshot["posterior"]
+    deck_order: list[str] = list(post["deck_order"])
+    D = len(deck_order)
+    deck_idx = {slug: i for i, slug in enumerate(deck_order)}
+
+    w_map = {str(d["slug"]): float(d["weight"]) for d in snapshot.get("decks", [])}
+    w = np.array([w_map.get(slug, 1.0 / max(D, 1)) for slug in deck_order], dtype=float)
+    w = w / max(float(np.sum(w)), 1e-12)
+
+    c_mat = np.asarray(post["shared_m"], dtype=float)
+    ref_theta_map: dict[str, np.ndarray] = {
+        k: np.asarray(v, dtype=float) for k, v in post["ref_theta"].items()
+    }
+    ref_v_map: dict[str, np.ndarray] = {
+        k: np.asarray(v, dtype=float) for k, v in post["ref_v"].items()
+    }
+    field_theta = np.asarray(post["field_theta"], dtype=float)
+    field_v = np.asarray(post["field_v"], dtype=float)
+    baseline_wr = float(post["baseline_win_rate"])
+    baseline_rating = float(post.get("baseline_rating", 1200.0))
+
+    ref_elo_se_map = {
+        str(r["id"]): float(r.get("snapshot_elo_se", 18.0))
+        for r in snapshot.get("reference_opponents", [])
+    }
+
+    local_ids = []
+    seen_local: set[str] = set()
+    for bid in local_bot_ids:
+        s = str(bid)
+        if s not in ref_theta_map and s not in seen_local:
+            seen_local.add(s)
+            local_ids.append(s)
+    local_idx = {bid: i for i, bid in enumerate(local_ids)}
+    M = len(local_ids)
+
+    h2h: dict[str, dict[str, dict[str, Any]]] = {}
+    per_bot_tot: dict[str, dict[str, float]] = {
+        bid: {"games": 0, "wins": 0.0, "ref_games": 0, "ref_wins": 0.0} for bid in local_ids
+    }
+    rows_X: list[np.ndarray] = []
+    offsets: list[float] = []
+    ys: list[float] = []
+    used_refs: dict[str, int] = {}
+    adj: dict[str, set[str]] = {bid: set() for bid in local_ids}
+    anchored_direct: set[str] = set()
+
+    def _add_h2h(a: str, b: str, y_a: float) -> None:
+        cell = h2h.setdefault(a, {}).setdefault(b, {"wins": 0.0, "draws": 0, "losses": 0, "games": 0})
+        cell["games"] += 1
+        cell["wins"] += y_a
+        if y_a == 0.5:
+            cell["draws"] += 1
+        elif y_a == 0.0:
+            cell["losses"] += 1
+
+    clean_games = 0
+    for rec in records:
+        if rec.get("fault"):
+            continue
+        bots = rec.get("bots") or []
+        decks = rec.get("decks") or []
+        if len(bots) != 2 or len(decks) != 2:
+            continue
+        winner = rec.get("winner")
+        if winner not in (0, 1, None):
+            continue
+        b0, b1 = str(bots[0]), str(bots[1])
+        d0, d1 = str(decks[0]), str(decks[1])
+        y0 = 1.0 if winner == 0 else (0.0 if winner == 1 else 0.5)
+        y1 = 1.0 - y0
+        clean_games += 1
+
+        _add_h2h(b0, b1, y0)
+        _add_h2h(b1, b0, y1)
+
+        if b0 in per_bot_tot:
+            per_bot_tot[b0]["games"] += 1
+            per_bot_tot[b0]["wins"] += y0
+            if b1 in ref_theta_map:
+                per_bot_tot[b0]["ref_games"] += 1
+                per_bot_tot[b0]["ref_wins"] += y0
+        if b1 in per_bot_tot:
+            per_bot_tot[b1]["games"] += 1
+            per_bot_tot[b1]["wins"] += y1
+            if b0 in ref_theta_map:
+                per_bot_tot[b1]["ref_games"] += 1
+                per_bot_tot[b1]["ref_wins"] += y1
+
+        if M == 0:
+            continue
+        di0 = deck_idx.get(d0)
+        di1 = deck_idx.get(d1)
+        c_shift = float(c_mat[di0, di1]) if (di0 is not None and di1 is not None) else 0.0
+
+        if b0 in local_idx and b1 in local_idx and b0 != b1:
+            row = np.zeros(M, dtype=float)
+            row[local_idx[b0]] = 1.0
+            row[local_idx[b1]] = -1.0
+            rows_X.append(row)
+            offsets.append(c_shift)
+            ys.append(y0)
+            adj[b0].add(b1)
+            adj[b1].add(b0)
+        elif b0 in local_idx and b1 in ref_theta_map:
+            row = np.zeros(M, dtype=float)
+            row[local_idx[b0]] = 1.0
+            r_th = float(ref_theta_map[b1][di1]) if di1 is not None else float(ref_theta_map[b1] @ w)
+            r_v = float(ref_v_map[b1][di0]) if di0 is not None else 0.0
+            rows_X.append(row)
+            offsets.append(-r_th + c_shift - r_v)
+            ys.append(y0)
+            used_refs[b1] = used_refs.get(b1, 0) + 1
+            anchored_direct.add(b0)
+        elif b1 in local_idx and b0 in ref_theta_map:
+            row = np.zeros(M, dtype=float)
+            row[local_idx[b1]] = 1.0
+            r_th = float(ref_theta_map[b0][di0]) if di0 is not None else float(ref_theta_map[b0] @ w)
+            r_v = float(ref_v_map[b0][di1]) if di1 is not None else 0.0
+            rows_X.append(row)
+            offsets.append(-r_th - c_shift - r_v)
+            ys.append(y1)
+            used_refs[b0] = used_refs.get(b0, 0) + 1
+            anchored_direct.add(b1)
+
+    # Finalize win rates in h2h
+    for a, row_map in h2h.items():
+        for b, cell in row_map.items():
+            g = int(cell["games"])
+            cell["wins"] = round(float(cell["wins"]), 2)
+            cell["win_rate"] = round(float(cell["wins"]) / g, 4) if g > 0 else None
+
+    # Reachability from official reference anchors
+    anchored_set: set[str] = set(anchored_direct)
+    queue = list(anchored_direct)
+    while queue:
+        cur = queue.pop()
+        for nb in adj.get(cur, ()):
+            if nb not in anchored_set:
+                anchored_set.add(nb)
+                queue.append(nb)
+
+    prec = np.full(M, 1.0 / (sa * sa), dtype=float)
+    a_vec = np.zeros(M, dtype=float)
+    if M > 0 and rows_X:
+        X = np.vstack(rows_X)
+        off = np.asarray(offsets, dtype=float)
+        y_arr = np.asarray(ys, dtype=float)
+
+        def _obj(vec: np.ndarray) -> float:
+            eta = X @ vec + off
+            ll = float(np.sum(y_arr * eta - np.logaddexp(0.0, eta)))
+            pen = 0.5 * float(np.sum(prec * (vec * vec)))
+            return ll - pen
+
+        obj_cur = _obj(a_vec)
+        for _ in range(iters):
+            p = _sig(X @ a_vec + off)
+            g_vec = X.T @ (y_arr - p) - prec * a_vec
+            H = (X * (p * (1.0 - p))[:, None]).T @ X + np.diag(prec)
+            step = np.linalg.solve(H, g_vec)
+            alpha = 1.0
+            while alpha > 1e-4:
+                nxt = a_vec + alpha * step
+                o_nxt = _obj(nxt)
+                if o_nxt >= obj_cur - 1e-10:
+                    a_vec = nxt
+                    obj_cur = o_nxt
+                    break
+                alpha *= 0.5
+            if np.max(np.abs(alpha * step)) < 1e-9:
+                break
+
+        p = _sig(X @ a_vec + off)
+        H_tot = (X * (p * (1.0 - p))[:, None]).T @ X + np.diag(prec)
+        Sigma_a = np.linalg.inv(H_tot)
+        Sigma_a = 0.5 * (Sigma_a + Sigma_a.T)
+    else:
+        Sigma_a = np.diag(1.0 / prec) if M > 0 else np.zeros((0, 0), dtype=float)
+
+    ref_var_elo = _ref_calibration_var(used_refs, post, ref_elo_se_map) if used_refs else 0.0
+    zeros_D = np.zeros(D, dtype=float)
+
+    bots_out: dict[str, dict[str, Any]] = {}
+    for i, bid in enumerate(local_ids):
+        st = per_bot_tot[bid]
+        n_g = int(st["games"])
+        w_g = float(st["wins"])
+        rg = int(st["ref_games"])
+        rw = float(st["ref_wins"])
+        is_anc = bid in anchored_set
+
+        if n_g > 0 and rows_X:
+            if is_anc:
+                O_i, _, grad_O_full, _ = _field_score_and_grad(
+                    float(a_vec[i]), zeros_D, zeros_D, field_theta, field_v, c_mat, w,
+                )
+                dO_da = float(grad_O_full[0])
+                var_O = (dO_da ** 2) * float(max(Sigma_a[i, i], 1e-12))
+                elo_i = float(baseline_rating + ELO_SCALE * (_logit(O_i) - _logit(baseline_wr)))
+                d_elo_dO = ELO_SCALE / max(O_i * (1.0 - O_i), 1e-9)
+                elo_se_i = float(sqrt((d_elo_dO ** 2) * var_O + ref_var_elo))
+                mwr_i: float | None = round(O_i, 4)
+            else:
+                # Pure relative scale centered at baseline_rating
+                elo_i = float(baseline_rating + ELO_SCALE * float(a_vec[i]))
+                elo_se_i = float(ELO_SCALE * sqrt(float(max(Sigma_a[i, i], 1e-12))))
+                mwr_i = None
+            elo_out: float | None = round(elo_i, 1)
+            se_out: float | None = round(elo_se_i, 1)
+            ci_out: list[float] | None = [round(elo_i - Z95 * elo_se_i, 1), round(elo_i + Z95 * elo_se_i, 1)]
+        else:
+            elo_out, se_out, ci_out, mwr_i = None, None, None, None
+
+        bots_out[bid] = {
+            "id": bid,
+            "local": True,
+            "anchored": is_anc,
+            "elo": elo_out,
+            "elo_se": se_out,
+            "elo_ci95": ci_out,
+            "meta_win_rate": mwr_i,
+            "games": n_g,
+            "wins": round(w_g, 2),
+            "win_rate": round(w_g / n_g, 4) if n_g > 0 else None,
+            "vs_refs_games": rg,
+            "vs_refs_wins": round(rw, 2),
+            "vs_refs_win_rate": round(rw / rg, 4) if rg > 0 else None,
+        }
+
+    return {
+        "calibrated": bool(anchored_set),
+        "total_clean_games": clean_games,
+        "bots": bots_out,
+        "h2h": h2h,
+    }
+
+
+def ref_pairwise_winrates(
+    snapshot: dict[str, Any],
+    ref_ids: list[str] | set[str],
+) -> dict[str, dict[str, float]]:
+    """Compute snapshot-calibrated pairwise win-rate % between official references from ``posterior``.
+
+    Uses only the Bradley-Terry posterior already published in ``latest.json`` (no raw official W-L counts).
+    """
+    post = snapshot.get("posterior") or {}
+    ref_theta = post.get("ref_theta") or {}
+    ref_v = post.get("ref_v") or {}
+    deck_order: list[str] = list(post.get("deck_order") or ())
+    if not deck_order or "shared_m" not in post:
+        return {}
+    w_map = {str(d["slug"]): float(d["weight"]) for d in snapshot.get("decks", [])}
+    w = np.array([w_map.get(s, 1.0 / len(deck_order)) for s in deck_order], dtype=float)
+    w = w / max(float(np.sum(w)), 1e-12)
+    c_mat = np.asarray(post["shared_m"], dtype=float)
+
+    valid = [str(r) for r in ref_ids if str(r) in ref_theta and str(r) in ref_v]
+    out: dict[str, dict[str, float]] = {}
+    for a in valid:
+        ta = np.asarray(ref_theta[a], dtype=float)
+        va = np.asarray(ref_v[a], dtype=float)
+        for b in valid:
+            if a == b:
+                continue
+            tb = np.asarray(ref_theta[b], dtype=float)
+            vb = np.asarray(ref_v[b], dtype=float)
+            lg = ta[:, None] - tb[None, :] + c_mat + va[None, :] - vb[:, None]
+            p = float(np.einsum("d,h,dh->", w, w, _sig(lg)))
+            out.setdefault(a, {})[b] = round(p, 4)
+    return out

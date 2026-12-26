@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "towerbench"
-version = "0.2.0"
+version = "0.2.1"
 description = "Local self-evaluation toolkit for Clash Royale AI training: diagnostics, benchmarks, calibrated Elo estimates, and visual analytics."
 readme = "README.md"
 license = "MIT"
