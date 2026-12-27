@@ -634,6 +634,11 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
     games = _load_game_telemetry(summary, out)
 
     bot_name = str(summary.get("bot", "candidate"))
+    uses_lookahead = bool(
+        summary.get("needs_oracle")
+        or (summary.get("runtime") or {}).get("needs_oracle")
+        or ((summary.get("diagnostics") or {}).get("bot_meta") or {}).get("needs_oracle")
+    )
     snap_id = str(summary.get("snapshot_id", ""))
     game_data = str(summary.get("game_data", ""))
     card_level = int(summary.get("card_level") or 11)
@@ -1464,6 +1469,17 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
     border-radius: 999px;
     text-transform: uppercase;
   }}
+  .badge-lookahead {{
+    background: rgba(56, 189, 248, 0.22);
+    color: #e0f2fe;
+    border: 1px solid rgba(125, 211, 252, 0.55);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    padding: 2px 8px;
+    border-radius: 999px;
+    text-transform: uppercase;
+  }}
   .hero h1 {{ font-size: 22px; font-weight: 800; color: #ffffff; letter-spacing: -0.02em; overflow-wrap: anywhere; word-break: break-word; }}
   .hero-meta {{ font-size: 12px; color: #d5e2ff; display: flex; gap: 14px; flex-wrap: wrap; margin-top: 4px; }}
   .hero-meta strong {{ color: #ffffff; }}
@@ -1765,12 +1781,14 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
           {_TOWERBENCH_LOGO_SVG}
           <span class="brand-title">TowerBench Eval</span>
           <span class="badge-unofficial">Local Eval</span>
+          {f'<span class="badge-lookahead">Lookahead</span>' if uses_lookahead else ''}
         </div>
         <h1 class="mono">{_esc(bot_name)}</h1>
         <div class="hero-meta">
           <span>Level: <strong>{card_level}</strong> (cards &amp; towers)</span>
           <span>Games: <strong>{total_games}</strong> paired</span>
           <span>Snapshot: <strong class="mono">{_esc(snap_id)}</strong></span>
+          {f'<span>Lookahead: <strong>PublicLookahead</strong></span>' if uses_lookahead else ''}
           {f'<span>Seed: <strong class="mono">{_esc(seed)}</strong></span>' if seed is not None else ''}
           <span>Health: <strong style="color:{'#a7f3d0' if clean_ok else '#fecaca'}">{'Clean' if clean_ok else (f'{hangs} hang' + ('s' if hangs != 1 else '') if hangs > 0 and illegal == 0 and errors == 0 and faults == 0 else 'Issues')}</strong></span>
         </div>

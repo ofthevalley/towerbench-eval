@@ -42,7 +42,32 @@ Subclass `tb.Bot` for a batched `act(envs, seats)` call that receives all active
 
 ### Optional Public-State Lookahead (`tb.PublicLookahead`)
 
-Set `needs_oracle = True` on a `tb.Bot` or `tb.SingleGameBot` subclass to receive a fair-play `tb.PublicLookahead` instance in `bind(view, registry, oracle)` for optional 1-ply forward physics projection strictly on visible public state.
+Set `needs_oracle = True` on a `tb.Bot` or `tb.SingleGameBot` subclass to receive a fair-play `tb.PublicLookahead` instance in `bind(view, registry, oracle)` (also stored as `self.oracle` by default) for forward physics projection strictly on visible public state.
+
+`oracle.project(env, seat, actions=None, ticks=20)` forks the live battle as `seat` knows it and returns a `ProjectionBatch` of immutable, turn-scoped `PublicState` objects that can be chained within the same decision:
+
+- **Opponent always plays `WAIT`:** `project()` only accepts actions for your own `seat`—the opponent strictly executes `WAIT` on every projected step so you can never probe or reveal the opponent's unseen hand/deck.
+- **Unseen enemy in-flight commands withdrawn:** Any opponent play or ability queued during the 20-tick (1 s) command delay that `seat` has not seen yet is removed on fork, while your own in-flight plays remain intact and land on schedule.
+- **Independent RNG reseed:** Every fork is reseeded from `PublicLookahead`'s own seed stream so projections cannot peek at the real battle's future random draws.
+- **Post-delay legality & independent batching:** Passing a list of candidate `actions` runs each candidate in its own separate copy and validates legality against the state you branch from (`s1.mask`, not `t = 0`), setting `valid=False` for illegal candidates without executing them. Pass `actions=None` (or `[schema.wait]`) for a no-action rollout.
+- **Real-time budget & turn scope:** All time spent inside `project()` counts toward the 250 ms per-decision budget, and all `PublicState` handles expire automatically when `act()` returns.
+
+```python
+class PlannerBot(tb.SingleGameBot):
+    needs_oracle = True
+
+    def player_act(self, player, env, seat) -> int:
+        # Step 1: advance 5 ticks (0.25 s) with WAIT to inspect the upcoming board & legal mask
+        s1 = self.oracle.project(env, seat, ticks=5)[0]
+        # s1.obs  -> read-only observation at t + 5
+        # s1.mask -> read-only legal action mask at t + 5
+        candidates = player.top_k_actions(s1.obs, s1.mask, k=8)
+
+        # Step 2: test up to 8 candidate placements in parallel from s1 over 8 s (160 ticks)
+        results = s1.project(candidates, ticks=160, chainable=False)
+        best = max((r for r in results if r.valid), key=lambda r: player.score(r.obs))
+        return best.action
+```
 
 ---
 
@@ -192,7 +217,8 @@ towerbench opponents
   - `top` / `mid` / `entry`: top, middle, or entry-tier 3-bot bracket by Elo
   - `onnx`: ONNX-only opponents (works when PyTorch is not installed)
   - `all`: all active runnable opponents in the snapshot
-- **Explicit subset & mixed local opponents:** Pass `--opponents golemsmash-v1,kylmaro-u280` to pin exact reference opponents, or mix presets with your own local checkpoints using `alias=module:fn` syntax (e.g. `--opponents auto,v15=ckpts:v15,furnace=ckpts:u280_furnace`). Any custom local opponents played alongside official references automatically receive anchored Elo ± CI estimates and a `LOCAL` badge in reports.
+- **Interactive terminal selector:** Pass `-i` / `--interactive` (or `--opponents select`) to `towerbench eval` to toggle opponents from the live snapshot interactively before running, or run `towerbench opponents --select` (`-i`) to generate a copy-paste `--opponents` flag. All commands remain 100% non-interactive by default for scripts and CI.
+- **Explicit subset & mixed local opponents:** Pass `--opponents <ref_a>,<ref_b>` (using IDs from `towerbench opponents`) to pin exact reference opponents, or mix presets with your own local checkpoints using `alias=module:fn` syntax (e.g. `--opponents auto,v15=ckpts:v15,furnace=ckpts:u280_furnace`). Any custom local opponents played alongside official references automatically receive anchored Elo ± CI estimates and a `LOCAL` badge in reports.
 - **Withdrawn / 404 fallback:** Snapshots check upstream weight URLs daily and mark definitively gone (`404`/`410`) releases as `withdrawn`. If a preset opponent fails to download at runtime (and isn't already cached locally), `towerbench eval` warns and automatically substitutes the nearest-Elo active opponent instead of failing.
 - **Custom local opponent (1v1):** `--opponent my_bot:make_prev` runs direct seat-swapped games against a single previous checkpoint or user-supplied bot.
 - **Local weight cache:** Pass `--weights-dir /path/to/weights` to load pre-downloaded reference weights without network access (pair with `--offline`).

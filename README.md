@@ -124,37 +124,30 @@ For paired checkpoint comparisons (`compare()`, `head_to_head()`), `--json` pipe
 
 ## Reference Opponents
 
-**No bundled weights.** Reference weights are downloaded on demand directly from each original author's Hugging Face or GitHub repository (pass `--weights-dir` for pre-downloaded local weights). Run `towerbench opponents` to inspect the active snapshot's opponents, Elo anchors, availability status, and local cache state:
+**No bundled weights or hardcoded roster.** The active reference opponent list, Elo anchors, and upstream download URLs are fetched live from the active TowerBench snapshot (weights are downloaded on demand directly from each original author's Hugging Face or GitHub repository, or loaded from `--weights-dir`). Run `towerbench opponents` to inspect the current snapshot's opponents, ratings, runtimes, availability status, and local cache state (or `towerbench opponents -i` to toggle them interactively).
 
-| Reference Opponent | Default | # Params | Runtime | License |
-|---|:---:|---:|---|---|
-| **`golemsmash-v3`** | Yes | 17.8M | ONNX | MIT |
-| **`golemsmash-v1`** | Yes | 8.5M | ONNX | MIT |
-| **`kylmaro-entityv2`** | Yes | 13.3M | PyTorch | MIT |
-| **`kylmaro-u280`** | Optional | 13.3M | PyTorch | MIT |
-| **`royalefish-general-12m-v424k-r2`** | Optional | 12.8M | PyTorch | Apache-2.0 |
-
-Pass `--opponents` to choose a preset or explicit list:
+Pass `--opponents` to choose a preset, interactive selector, or explicit list:
 - `auto` *(default)*: 3-bot bracket anchored on the #1 strongest active opponent plus mid-range and calibration tiers (updates automatically as stronger models top the leaderboard)
 - `top` / `mid` / `entry`: top, middle, or entry-tier 3-bot bracket by Elo
 - `onnx`: ONNX-only opponents (no PyTorch required)
 - `all`: all active runnable opponents in the snapshot
-- Comma-separated IDs (e.g. `--opponents golemsmash-v1,kylmaro-u280`) for fixed reproducibility
+- `-i` / `--interactive` (or `--opponents select`): interactive terminal picker over the live snapshot roster
+- Comma-separated IDs (e.g. `--opponents <ref_a>,<ref_b>`) for fixed reproducibility
 
 If an upstream weight URL is withdrawn (`404`/`410`) or fails to download at runtime (and isn't already in your local cache), `towerbench eval` automatically substitutes the nearest-Elo active opponent instead of crashing.
 
 
 ## Documentation
 
-- **[Environment & Evaluation Spec (`docs/spec.md`)](https://github.com/ofthevalley/towerbench-eval/blob/main/docs/spec.md)** — `crforge` simulation constants, observation/action schema, hardware & timing policy, and adapter rules
-- **[SDK, Decks & Research Loops (`docs/guide.md`)](https://github.com/ofthevalley/towerbench-eval/blob/main/docs/guide.md)** — stateful/batched bot interfaces, adapting non-`crforge` models (`parse_obs`, `snap_action`, `static_tables`, `needs_fields`, `--diagnostics`), W&B/TensorBoard metrics, `compare()` / `head_to_head()`, `--deck` formats, custom opponents, and `VocabRemap`
+- **[Environment & Evaluation Spec (`docs/spec.md`)](https://github.com/ofthevalley/towerbench-eval/blob/main/docs/spec.md)** — `crforge` simulation constants, observation/action schema, fair-play principle (including `PublicLookahead`), hardware & timing policy, and adapter rules
+- **[SDK, Decks & Research Loops (`docs/guide.md`)](https://github.com/ofthevalley/towerbench-eval/blob/main/docs/guide.md)** — stateful/batched bot interfaces, chainable `PublicLookahead.project()`, adapting non-`crforge` models (`parse_obs`, `snap_action`, `static_tables`, `needs_fields`, `--diagnostics`), W&B/TensorBoard metrics, `compare()` / `head_to_head()`, `--deck` formats, custom opponents, and `VocabRemap`
 - **[Snapshots & Version Compatibility (`docs/snapshots.md`)](https://github.com/ofthevalley/towerbench-eval/blob/main/docs/snapshots.md)** — `--snapshot auto`, pinned & frozen editions, and `--offline` mode
 - **[Statistical Methodology](https://ofthevalley.cc/blog/towerbench-eval/)** ([PDF](https://ofthevalley.cc/assets/papers/towerbench-eval.pdf)) — Bradley-Terry rating model and adaptive match scheduling
 
 
 ## Official Leaderboard Submissions
 
-If you're interested in a full-roster evaluation and listing on [ofthevalley.cc/towerbench](https://ofthevalley.cc/towerbench/), you're welcome to share your open-weight model in [TowerBench Discussions](https://github.com/ofthevalley/towerbench/discussions) once `towerbench test` passes.
+If you're interested in a full-roster evaluation and listing on [ofthevalley.cc/towerbench](https://ofthevalley.cc/towerbench/), you're welcome to open an issue in [TowerBench Issues](https://github.com/ofthevalley/towerbench/issues) with a link to your open-weight model once `towerbench test` passes.
 
 ## License
 

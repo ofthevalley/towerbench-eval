@@ -391,8 +391,9 @@ class EvalResult:
             else f"{total_clean} clean ({wl_all})"
         )
 
+        la_tag = " [Lookahead]" if d.get("needs_oracle") else ""
         lines = [
-            f"TowerBench Local Eval — snapshot {d['snapshot_id']}",
+            f"TowerBench Local Eval{la_tag} — snapshot {d['snapshot_id']}",
             f"Mode: {d['mode'].capitalize()} ({d['mode_detail']}) | Level {lvl} (cards & towers) | "
             f"Games: {games_str}",
         ]
@@ -1202,17 +1203,21 @@ class Evaluator:
         deck_weights_map = {slug: round(float(p), 5) for slug, p in zip(self.deck_slugs, self.deck_probs)}
         ref_h2h_pct = _snapshot_ref_h2h_pct(self.snapshot, self.opponent_ids)
         compact_outcomes = LF._extract_cand_games(records, "__cand__")
+        cand_meta = (run_out.get("bots") or {}).get("__cand__") or {}
+        uses_lookahead = bool(cand_meta.get("needs_oracle", False))
+        runtime["needs_oracle"] = uses_lookahead
         diag = build_diagnostic_analytics(
             records,
             "__cand__",
             bot_name=bot_name,
-            bot_meta=(run_out.get("bots") or {}).get("__cand__"),
+            bot_meta=cand_meta,
             card_level=self.card_level,
         )
 
         summary_data: dict[str, Any] = {
             "unofficial_elo_estimate": True,
             "bot": bot_name,
+            "needs_oracle": uses_lookahead,
             "snapshot_id": self.resolved.snapshot_id,
             "snapshot_source": self.resolved.source,
             "game_data": self.resolved.game_data,
