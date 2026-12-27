@@ -1,7 +1,7 @@
 """TowerBench evaluation library & CLI for Clash Royale bots targeting crforge."""
 from __future__ import annotations
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 
 from .adapter import (
     ENEMY_ABILITY_PUBLIC_READS,
@@ -28,7 +28,7 @@ from .adapter import (
 from .bots import Bot, Game, PerSeatBot, SingleGameBot, from_fn
 from .deck import Deck, load_deck
 from .diagnostics import TestResult, build_diagnostic_analytics, format_diagnostic_report
-from .lookahead import PublicLookahead
+from .lookahead import Projection, ProjectionBatch, PublicLookahead, PublicState
 from .references import SnapshotVersionMismatchError, resolve_snapshot
 from .sdk import (
     CompareResult,
@@ -51,7 +51,10 @@ __all__ = [
     "PerSeatBot",
     "Game",
     "from_fn",
+    "Projection",
+    "ProjectionBatch",
     "PublicLookahead",
+    "PublicState",
     "VocabRemap",
     "ENEMY_ABILITY_PUBLIC_READS",
     "StaticTables",

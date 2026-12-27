@@ -69,8 +69,9 @@ class Bot:
     max_batch: int | None = None
     """at most this many rows per ``act`` call, each call timed apart; None: all rows in one call"""
 
-    def bind(self, vector, registry=None) -> None:
+    def bind(self, vector, registry=None, oracle=None) -> None:
         self.vector = vector
+        self.oracle = oracle
 
     def begin(self, env: int, seat: int, game: Game) -> None:
         pass

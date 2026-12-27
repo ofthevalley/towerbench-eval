@@ -39,6 +39,11 @@ def build_reference_roster_entry(
         kwargs["source_sha256"] = ref_spec["source_sha256"]
     if ref_spec.get("needs_tables", False):
         kwargs["tables"] = str(tables)
+    extra_kwargs = ref_spec.get("adapter_kwargs")
+    if isinstance(extra_kwargs, dict):
+        for k, v in extra_kwargs.items():
+            if accepts_varkw or k in sig.parameters:
+                kwargs[k] = v
 
     bot = factory(**kwargs)
     entry: dict[str, Any] = {

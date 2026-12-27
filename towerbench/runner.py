@@ -287,7 +287,7 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
             from .lookahead import PublicLookahead
 
             reseed = int(entries[b].get("oracle_reseed", getattr(bots[b], "oracle_reseed", 20261217)))
-            oracle = PublicLookahead(v, reseed=reseed)
+            oracle = PublicLookahead(v, reseed=reseed, install=install, tables=tables)
             oracle._set_allowed(())
             oracles[b] = oracle
             bots[b].bind(view, reg, oracle)
@@ -705,6 +705,8 @@ def play(games: list[GameSpec], roster: dict, pool, install: str, tables: str,
             log.flush()
         if out_ctx is not None:
             out_ctx.close()
+        for oracle in oracles.values():
+            oracle.close()
         v.close()
     bot_descs = {}
     for b in bots:

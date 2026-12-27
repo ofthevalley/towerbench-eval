@@ -33,7 +33,14 @@ For statistical rating methodology and adaptive match scheduling, see the [Tower
 
 TowerBench makes an opinionated choice to enforce **human-equivalent fair play** at the observation-schema level: bots only receive public seat state (their own deck/slots/tower and what has been visibly played on the arena — never the opponent's hidden hand, unrevealed deck, true elixir, or battle RNG). While evaluating omniscient bots is technically possible, there is no principled boundary once hidden information is allowed, so restricting the schema to public state is required to keep rankings fair and comparable.
 
-`towerbench test` explicitly checks this fair-play boundary (hidden-deck invariance before cards are revealed).
+- **Optional public-state lookahead (`PublicLookahead`):** Bots may opt in (`needs_oracle = True`) to forward physics projection via `oracle.project()` strictly on visible public state. To preserve fair play, every fork:
+  1. **Withdraws unseen opponent in-flight commands** queued during the 20-tick (1.0 s) command delay that the calling seat has not yet observed (the calling seat's own in-flight plays remain intact).
+  2. **Forces the opponent to play `WAIT`** on every projected step — projections can never query, simulate, or probe the opponent's unseen hand or deck.
+  3. **Reseeds fork RNG independently** from the live battle RNG stream so projections cannot peek at future random outcomes.
+  4. **Expires handles at the end of the turn** and counts all wall-clock projection time toward the per-decision timing budget.
+  5. **Discloses lookahead usage** in CLI summaries, `summary.json`, and HTML/PDF eval reports via a `Lookahead` badge.
+
+`towerbench test` explicitly checks the fair-play boundary (hidden-deck invariance before cards are revealed).
 
 ## Hardware & Timing Policy
 
