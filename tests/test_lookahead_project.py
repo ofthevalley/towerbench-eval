@@ -849,6 +849,74 @@ def test_lookahead_badge_in_html_report_and_adapter_kwargs(tmp_path):
 
 
 @requires_crforge
+def test_opponent_deck_generalist_vs_specialist():
+    """Evaluator and head_to_head support pinning opponent_deck while keeping candidate generalist."""
+    import argparse
+    from towerbench.sdk_cli import add_sdk_subcommands
+
+    install, tables = _CRFORGE
+    # 1. CLI parser accepts --opponent-deck
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    add_sdk_subcommands(sub)
+    parsed = ap.parse_args(["eval", "--bot", "a:b", "--opponent-deck", "golem"])
+    assert parsed.opponent_deck == "golem"
+
+    # 2. Evaluator with candidate generalist (deck=None) and opponent specialist (pool slug "golem")
+    waiter = tb.from_fn(lambda obs, mask: 0)
+    ev = tb.Evaluator(
+        deck=None,
+        opponent_deck="golem",
+        opponents={"opp_spec": waiter},
+        games=6,
+        seed=42,
+        install=install,
+        tables=tables,
+        envs=2,
+        offline=True,
+    )
+    assert ev.user_deck is None
+    assert ev.opponent_deck is not None
+    assert "__opp_deck__" in ev.pool
+    # Every paired game pins opp_spec to __opp_deck__ while __cand__ draws from the meta deck pool
+    cand_decks_seen = set()
+    for sp in ev._schedule_specs:
+        if sp.seats == ("__cand__", "opp_spec"):
+            assert sp.decks[1] == "__opp_deck__"
+            assert sp.decks[0] != "__opp_deck__"
+            cand_decks_seen.add(sp.decks[0])
+        else:
+            assert sp.seats == ("opp_spec", "__cand__")
+            assert sp.decks[0] == "__opp_deck__"
+            assert sp.decks[1] != "__opp_deck__"
+            cand_decks_seen.add(sp.decks[1])
+    assert len(cand_decks_seen) >= 2
+
+    res = ev.evaluate(waiter, name="gen_cand")
+    assert res.data["mode"] == "generalist"
+    assert "vs opponent:" in res.data["mode_detail"]
+    assert res.data["opponent_deck"] is not None
+    assert res.data["calibrated"] is False
+    assert res.data["elo"] is None
+
+    # 3. head_to_head also supports opponent_deck (custom dict) while candidate stays generalist
+    h2h = tb.head_to_head(
+        waiter,
+        waiter,
+        opponent_deck={"name": "hog26", "cards": list(DECK_HOG26)},
+        games=2,
+        seed=42,
+        install=install,
+        tables=tables,
+        envs=2,
+        offline=True,
+    )
+    assert h2h.data["deck"] is None
+    assert h2h.data["opponent_deck"] is not None
+    assert h2h.data["games"] == 2
+
+
+@requires_crforge
 def test_crforge_standalone_oracle_fallback_and_backwards_compat():
     """PublicLookahead(v) works without install/tables kwargs and keeps sweep()/idle() intact."""
     v, _, _ = _make_live_vector(1)

@@ -221,6 +221,7 @@ towerbench opponents
 - **Explicit subset & mixed local opponents:** Pass `--opponents <ref_a>,<ref_b>` (using IDs from `towerbench opponents`) to pin exact reference opponents, or mix presets with your own local checkpoints using `alias=module:fn` syntax (e.g. `--opponents auto,v15=ckpts:v15,furnace=ckpts:u280_furnace`). Any custom local opponents played alongside official references automatically receive anchored Elo ± CI estimates and a `LOCAL` badge in reports.
 - **Withdrawn / 404 fallback:** Snapshots check upstream weight URLs daily and mark definitively gone (`404`/`410`) releases as `withdrawn`. If a preset opponent fails to download at runtime (and isn't already cached locally), `towerbench eval` warns and automatically substitutes the nearest-Elo active opponent instead of failing.
 - **Custom local opponent (1v1):** `--opponent my_bot:make_prev` runs direct seat-swapped games against a single previous checkpoint or user-supplied bot.
+- **Specialist opponent vs. Generalist bot (`--opponent-deck`):** Pass `--opponent-deck <slug|path|url>` (or `Evaluator(opponent_deck=...)` / `head_to_head(opponent_deck=...)`) to lock the opponent onto a single fixed deck (e.g. `--opponent-deck golem`) while your bot plays the full meta deck pool (or pair with `--deck` for a fixed deck-vs-deck matchup).
 - **Local weight cache:** Pass `--weights-dir /path/to/weights` to load pre-downloaded reference weights without network access (pair with `--offline`).
 
 ---

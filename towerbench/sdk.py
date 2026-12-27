@@ -867,6 +867,7 @@ class Evaluator:
         self,
         *,
         deck: Deck | str | Path | dict[str, Any] | None = None,
+        opponent_deck: Deck | str | Path | dict[str, Any] | None = None,
         opponents: str | list[str] | dict[str, Any] = "auto",
         budget: str = "standard",
         games: int | None = None,
@@ -936,6 +937,11 @@ class Evaluator:
             self.user_deck = Deck.parse(deck, tables=self.tables, pool_decks=self.resolved.decks)
             self.matched_pool_slug = self._deck_canon_to_slug.get(self.user_deck.canonical_key())
             self.pool["__user_deck__"] = self.user_deck.to_pool_entry("__user_deck__")
+
+        self.opponent_deck: Deck | None = None
+        if opponent_deck is not None:
+            self.opponent_deck = Deck.parse(opponent_deck, tables=self.tables, pool_decks=self.resolved.decks)
+            self.pool["__opp_deck__"] = self.opponent_deck.to_pool_entry("__opp_deck__")
 
         # Resolve and cache opponent roster entries once (with graceful fallback on withdrawn/404 models)
         self.opponent_warnings: list[str] = []
@@ -1099,7 +1105,10 @@ class Evaluator:
         n_opp = len(self.opponent_ids)
         for p_idx in range(n_pairs):
             opp_id = self.opponent_ids[p_idx % n_opp]
-            opp_deck = str(rng.choice(self.deck_slugs, p=self.deck_probs))
+            if self.opponent_deck is not None:
+                opp_deck = "__opp_deck__"
+            else:
+                opp_deck = str(rng.choice(self.deck_slugs, p=self.deck_probs))
             if self.user_deck is not None:
                 cand_deck = "__user_deck__"
             else:
@@ -1173,8 +1182,11 @@ class Evaluator:
             fit = LF.fit_generalist_local(records, "__cand__", self.snapshot)
             mode_detail = f"{len(self.deck_slugs)} meta decks"
 
-        # Disable calibrated Elo when version mismatch warning is active
-        if self.resolved.version_mismatch_warning:
+        if self.opponent_deck is not None:
+            mode_detail = f"{mode_detail} vs opponent: {self.opponent_deck.name}"
+
+        # Disable calibrated Elo when version mismatch warning is active or opponent is pinned to a fixed deck
+        if self.resolved.version_mismatch_warning or self.opponent_deck is not None:
             fit["calibrated"] = False
             fit["elo"] = None
             fit["elo_se"] = None
@@ -1235,6 +1247,7 @@ class Evaluator:
             "deck_weights": deck_weights_map,
             "mode_detail": mode_detail,
             "deck": self.user_deck.to_crforge_json() if self.user_deck is not None else None,
+            "opponent_deck": self.opponent_deck.to_crforge_json() if self.opponent_deck is not None else None,
             "runtime": runtime,
             "diagnostics": diag,
             "outcomes": compact_outcomes,
@@ -1317,12 +1330,16 @@ class Evaluator:
             gpp = max(2, (self.n_games // n_opps_per_bot // 2) * 2)
         pairs_per_matchup = gpp // 2
 
+        opp_id_set = set(self.opponent_ids)
         rng = np.random.default_rng(self.seed)
         specs: list[GameSpec] = []
         for m_idx, (a_id, b_id) in enumerate(matchup_pairs):
             for p_idx in range(pairs_per_matchup):
                 d_a = "__user_deck__" if self.user_deck is not None else str(rng.choice(self.deck_slugs, p=self.deck_probs))
-                d_b = str(rng.choice(self.deck_slugs, p=self.deck_probs))
+                if self.opponent_deck is not None and b_id in opp_id_set:
+                    d_b = "__opp_deck__"
+                else:
+                    d_b = str(rng.choice(self.deck_slugs, p=self.deck_probs))
                 sb = hashlib.sha256(f"tb-multi:{self.seed}:{m_idx}:{p_idx}:{a_id}:{b_id}:{d_a}:{d_b}".encode()).digest()
                 bseed = int.from_bytes(sb[:8], "big") & 0x7FFFFFFF
                 mid = f"m{m_idx:03d}_p{p_idx:04d}"
@@ -1397,11 +1414,14 @@ class Evaluator:
 
         mode_str = "specialist" if self.user_deck is not None else "generalist"
         mode_detail = self.user_deck.name if self.user_deck is not None else f"{len(self.deck_slugs)} meta decks"
+        if self.opponent_deck is not None:
+            mode_detail = f"{mode_detail} vs opponent: {self.opponent_deck.name}"
         summary_data: dict[str, Any] = {
             "kind": "multi_bot",
             "unofficial_elo_estimate": True,
             "mode": mode_str,
             "mode_detail": mode_detail,
+            "opponent_deck": self.opponent_deck.to_crforge_json() if self.opponent_deck is not None else None,
             "snapshot_id": self.resolved.snapshot_id,
             "snapshot_source": self.resolved.source,
             "game_data": self.resolved.game_data,
@@ -1549,6 +1569,7 @@ def head_to_head(
     baseline: str | Bot | Any,
     *,
     deck: Deck | str | Path | dict[str, Any] | None = None,
+    opponent_deck: Deck | str | Path | dict[str, Any] | None = None,
     games: int = 100,
     seed: int = 42,
     min_delta_elo: float = 0.0,
@@ -1582,12 +1603,15 @@ def head_to_head(
     user_deck = Deck.parse(deck, tables=tab, pool_decks=resolved.decks) if deck is not None else None
     if user_deck is not None:
         pool["__user_deck__"] = user_deck.to_pool_entry("__user_deck__")
+    opp_deck = Deck.parse(opponent_deck, tables=tab, pool_decks=resolved.decks) if opponent_deck is not None else None
+    if opp_deck is not None:
+        pool["__opp_deck__"] = opp_deck.to_pool_entry("__opp_deck__")
 
     n_pairs = max(1, int(games) // 2)
     rng = np.random.default_rng(seed)
     specs: list[GameSpec] = []
     for p_idx in range(n_pairs):
-        d_b = str(rng.choice(slugs, p=probs))
+        d_b = "__opp_deck__" if opp_deck is not None else str(rng.choice(slugs, p=probs))
         d_c = "__user_deck__" if user_deck is not None else str(rng.choice(slugs, p=probs))
         bseed = int.from_bytes(hashlib.sha256(f"tb-h2h:{seed}:{p_idx}:{d_c}:{d_b}".encode()).digest()[:8], "big") & 0x7FFFFFFF
         mid = f"h2h_{p_idx:04d}"
@@ -1625,6 +1649,8 @@ def head_to_head(
         "seed": seed,
         "card_level": card_level,
         "tower_level": card_level,
+        "deck": user_deck.to_crforge_json() if user_deck is not None else None,
+        "opponent_deck": opp_deck.to_crforge_json() if opp_deck is not None else None,
         "checks_passed": checks_ok,
         "runtime": rt,
         "diagnostics": diag,

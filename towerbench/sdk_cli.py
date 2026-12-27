@@ -187,6 +187,7 @@ def cmd_eval(a) -> int:
     log_stream = sys.stderr if (not a.quiet and a.json != "-") else None
     ev = sdk.Evaluator(
         deck=a.deck,
+        opponent_deck=a.opponent_deck,
         opponents=opps,
         budget=a.budget,
         games=a.games,
@@ -380,6 +381,8 @@ def add_sdk_subcommands(sub) -> None:
     p_eval.add_argument("--games-per-pair", type=int, default=None,
                         help="in --bots mode, exact paired games per matchup (must be even)")
     p_eval.add_argument("--deck", default=None, help="specialist deck (crforge JSON, Supercell URL, or API JSON)")
+    p_eval.add_argument("--opponent-deck", default=None,
+                        help="fixed deck for the opponent (crforge JSON, Supercell URL, API JSON, or pool slug) while keeping your bot generalist (or paired with --deck)")
     p_eval.add_argument("--level", type=int, default=None,
                         help="card and tower level (default: 11 Tournament Standard; e.g. 16 for Path of Legends; Level-11 refs auto-adapt)")
     p_eval.add_argument("--budget", choices=list(sdk.BUDGET_GAMES), default="standard",
