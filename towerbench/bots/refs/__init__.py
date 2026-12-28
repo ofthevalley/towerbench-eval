@@ -6,6 +6,19 @@ import inspect
 from pathlib import Path
 from typing import Any
 
+REF_ADAPTERS: dict[str, str] = {
+    "crforge-onnx": "towerbench.bots.refs.crforge_onnx:make",
+    "golemsmash-v1": "towerbench.bots.refs.golemsmash_v1:make",
+    "golemsmash-v3": "towerbench.bots.refs.golemsmash_v3:make",
+    "kylmaro-u280": "towerbench.bots.refs.planc_entity:make_u280",
+    "kylmaro-entityv2": "towerbench.bots.refs.planc_entity:make_entityv2",
+    "crrl-ppo-724m-v1": "towerbench.bots.refs.crrl_ppo_724m:make",
+    "royalefish-general-12m-v424k-r2": "towerbench.bots.refs.royalefish_12m:make",
+    "mastermind-v1": "towerbench.bots.refs.mastermind_v1:make",
+}
+
+__all__ = ["REF_ADAPTERS", "build_reference_roster_entry"]
+
 
 def build_reference_roster_entry(
     ref_spec: dict[str, Any],
@@ -16,7 +29,8 @@ def build_reference_roster_entry(
     offline: bool = False,
 ) -> dict[str, Any]:
     """Instantiate a reference opponent from its snapshot manifest entry and return a runner roster entry."""
-    adapter = str(ref_spec["adapter"])
+    raw_adapter = str(ref_spec["adapter"])
+    adapter = REF_ADAPTERS.get(raw_adapter, raw_adapter)
     mod_name, _, fn_name = adapter.partition(":")
     factory = getattr(importlib.import_module(mod_name), fn_name)
     sig = inspect.signature(factory)

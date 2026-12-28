@@ -570,3 +570,41 @@ def test_diagnostic_analytics_refusals_seat_flip_and_hints():
     assert "Hand slot distribution has an unused slot" in rep
     assert "0 / 100 legal Hero/Champion ability windows used" in rep
     assert "last_run_refusal" in rep
+
+
+def test_parse_obs_schema5_unseen_queue_sentinels():
+    """Schema 5 sets own.queue[1..3] == -1 until revealed; parse_obs must never index vocab[-1]."""
+    class _Schema5(_DummySchema):
+        version = 5
+        header_ints = 29
+        seat_ints = header_ints + _DummySchema.max_entities * _DummySchema.entity_ints
+        header = {
+            **_DummySchema.header,
+            "queue": (25, 26, 27, 28),
+        }
+
+    schema = _Schema5()
+    vocab = ["ArcherQueen", "RoyalHogs", "Cannon", "SentinelTrapCard"]
+    obs = np.zeros(schema.seat_ints, dtype=np.int32)
+    obs[schema.header["next_card"][0]] = 1
+    q_cols = list(schema.header["queue"])
+    obs[q_cols] = [1, -1, -1, -1]
+
+    parsed = parse_obs(obs, schema, vocab)
+    assert parsed.next_card_id == 1
+    assert parsed.next_card_name == "RoyalHogs"
+    assert parsed.queue == ((1, "RoyalHogs"),)
+    assert all(name != "SentinelTrapCard" for _, name in parsed.queue)
+
+    # Partially revealed queue: two known, two unseen
+    obs[q_cols] = [1, 2, -1, -1]
+    parsed_partial = parse_obs(obs, schema, vocab)
+    assert parsed_partial.queue == ((1, "RoyalHogs"), (2, "Cannon"))
+
+    # All unseen sentinel queue (defensive edge case)
+    obs[schema.header["next_card"][0]] = -1
+    obs[q_cols] = [-1, -1, -1, -1]
+    parsed_empty = parse_obs(obs, schema, vocab)
+    assert parsed_empty.next_card_id == -1
+    assert parsed_empty.next_card_name is None
+    assert parsed_empty.queue == ()

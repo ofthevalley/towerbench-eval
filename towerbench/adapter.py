@@ -17,10 +17,11 @@ custom simulators or live-game pipelines onto ``crforge`` / TowerBench:
    :func:`decode_action`): projects a desired ``(col, row)`` onto the nearest legal landing tile in
    ``mask`` so models trained with live-game / custom-sim snapping do not emit illegal actions or
    stall on ``WAIT``.
-4. **Safe Schema-4 observation parser** (:func:`parse_obs`): decodes the ``7,024``-int observation
-   into typed dataclasses while safely handling ``crforge``'s ``-1`` sentinels (undamaged enemy
-   ``hp == -1``, unshown enemy ``shield == -1``, underground enemy trail ``row == -1``, fallen
-   towers with ``F_ALIVE == 0``, enemy play visibility flags, and run-time refusal codes).
+4. **Safe Schema-5 observation parser** (:func:`parse_obs`): decodes the ``7,024``-int observation
+   into typed dataclasses while safely handling ``crforge``'s ``-1`` sentinels (unseen
+   ``queue[1..3] == -1`` behind ``next_card`` in Schema 5, undamaged enemy ``hp == -1``, unshown
+   enemy ``shield == -1``, underground enemy trail ``row == -1``, fallen towers with
+   ``F_ALIVE == 0``, enemy play visibility flags, and run-time refusal codes).
 """
 
 from __future__ import annotations
@@ -610,7 +611,7 @@ def load_static_tables(tables_dir: str) -> StaticTables:
 
 
 # ---------------------------------------------------------------------------
-# Safe Schema-4 observation parser
+# Safe Schema-5 observation parser
 # ---------------------------------------------------------------------------
 
 
@@ -775,11 +776,13 @@ def parse_obs(
     card_level: int | None = None,
     include_dead_towers: bool = True,
 ) -> ParsedObs:
-    """Safely parse a raw ``crforge`` Schema-4 seat observation into :class:`ParsedObs`.
+    """Safely parse a raw ``crforge`` Schema-5 (or legacy Schema-4) seat observation into :class:`ParsedObs`.
 
     Handles ``crforge``'s ``-1`` sentinel conventions automatically so adapter code never suffers
     silent negative-index bugs or treats undamaged enemies as dead:
 
+    - ``queue[1..3] == -1`` (Schema 5 unseen cards behind ``next_card``): omitted from ``queue``
+      without negative-index lookups into ``vocabulary``.
     - ``row_id == -1`` (enemy underground tunnel trail): ``row_name=None``, ``is_underground_trail=True``.
     - ``hp == -1`` (undamaged enemy without health bar shown): ``effective_hp = max_hp``.
     - ``shield == -1`` (unshown enemy shield): ``effective_shield = shield_max`` when
