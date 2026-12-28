@@ -890,9 +890,9 @@ def test_level_adapted_bot_rescales_hp_and_preserves_sentinels():
 
     # Also verify exact integer ref_h2h_pct extraction from fallback snapshot
     snap = json.loads(FALLBACK_SNAP.read_text(encoding="utf-8"))
-    pct = SDK._snapshot_ref_h2h_pct(snap, ["golemsmash-v1", "kylmaro-u280"])
-    assert pct["golemsmash-v1"]["kylmaro-u280"] == 67
-    assert pct["kylmaro-u280"]["golemsmash-v1"] == 33
+    pct = SDK._snapshot_ref_h2h_pct(snap, ["cr-general-model", "kylmaro-u280"])
+    assert pct["cr-general-model"]["kylmaro-u280"] == 82
+    assert pct["kylmaro-u280"]["cr-general-model"] == 18
 
 
 
