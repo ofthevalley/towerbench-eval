@@ -11,7 +11,7 @@ For statistical rating methodology and adaptive match scheduling, see the [Tower
 | Simulator | [`crforge`](https://github.com/voonhous/crforge) (`main-d2488107`, commit `d2488107`) |
 | Game data | `17.456.261213` (see `towerbench snapshots` for active & frozen editions) |
 | Environment wrapper | `crforge-env 0.1.0` (Field Registry v1.2) |
-| Observation | Schema 5 — `7,024` `int32` values per seat (public seat state only; `own.queue[1..3] == -1` until revealed) |
+| Observation | Schema 5 — `7,024` `int32` values per seat (public seat state only) |
 | Action space | `2,307` discrete actions (legal action mask provided every decision tick) |
 | Battle mode | 1v1 ladder battle |
 | Card level | 11 |
@@ -33,7 +33,6 @@ For statistical rating methodology and adaptive match scheduling, see the [Tower
 
 TowerBench makes an opinionated choice to enforce **human-equivalent fair play** at the observation-schema level: bots only receive public seat state (their own deck/slots/tower and what has been visibly played on the arena — never the opponent's hidden hand, unrevealed deck, true elixir, or battle RNG). While evaluating omniscient bots is technically possible, there is no principled boundary once hidden information is allowed, so restricting the schema to public state is required to keep rankings fair and comparable.
 
-- **Schema 5 own-queue public-information parity (`own.queue[1..3]`):** In `crforge` Schema 5 (`main-d2488107`, Field Registry v1.2), `own.queue[0]` mirrors `own.next_card` (the next card shown in the player's HUD), while `own.queue[1..3]` hold `-1` for unseen cards behind `own.next_card` until those cards are revealed by card plays. Adapters reading `queue` directly must guard against `-1` sentinels (or use `tb.parse_obs(...)`, which filters unseen `-1` entries cleanly).
 - **Optional public-state lookahead (`PublicLookahead`):** Bots may opt in (`needs_oracle = True`) to forward physics projection via `oracle.project()` strictly on visible public state. To preserve fair play, every fork:
   1. **Withdraws unseen opponent in-flight commands** queued during the 20-tick (1.0 s) command delay that the calling seat has not yet observed (the calling seat's own in-flight plays remain intact).
   2. **Forces the opponent to play `WAIT`** on every projected step — projections can never query, simulate, or probe the opponent's unseen hand or deck.
