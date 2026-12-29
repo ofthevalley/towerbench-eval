@@ -203,7 +203,8 @@ def test_snapshot_version_matching_and_frozen_cutoff(tmp_path):
     # 4. Bundled fallback works on completely empty offline cache
     r_fb = REF.resolve_snapshot("auto", local_game_data="17.456.261213", offline=True, cache_dir=tmp_path / "empty")
     assert r_fb.source == "bundled"
-    assert len(r_fb.decks) == 20
+    assert len(r_fb.decks) >= 20
+    assert len(r_fb.decks) == len(fb["decks"])
 
 
 def test_ensure_artifact_weights_dir_and_sha_check(tmp_path):
@@ -276,7 +277,7 @@ def test_fixed_reference_specialist_in_pool_and_custom():
                      "seats": ["__cand__", opp], "decks": ["__user_deck__", h_slug],
                      "score_seat0": y, "fault": None, "truncated": False})
 
-    in_pool = LF.fit_specialist_local(recs, "__cand__", snap, matched_pool_slug="hog-rider")
+    in_pool = LF.fit_specialist_local(recs, "__cand__", snap, matched_pool_slug="hog-26")
     assert in_pool["calibrated"] and not in_pool["custom_deck_unadjusted_matchups"]
     assert 900.0 < in_pool["elo"] < 1400.0
 
