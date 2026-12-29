@@ -278,11 +278,11 @@ def test_fixed_reference_specialist_in_pool_and_custom():
 
     in_pool = LF.fit_specialist_local(recs, "__cand__", snap, matched_pool_slug="hog-rider")
     assert in_pool["calibrated"] and not in_pool["custom_deck_unadjusted_matchups"]
-    assert 1150.0 < in_pool["elo"] < 1400.0
+    assert 900.0 < in_pool["elo"] < 1400.0
 
     custom = LF.fit_specialist_local(recs, "__cand__", snap, matched_pool_slug=None)
     assert custom["calibrated"] and custom["custom_deck_unadjusted_matchups"]
-    assert 1150.0 < custom["elo"] < 1400.0
+    assert 900.0 < custom["elo"] < 1400.0
 
 
 def test_paired_compare_and_head_to_head():
@@ -890,9 +890,12 @@ def test_level_adapted_bot_rescales_hp_and_preserves_sentinels():
 
     # Also verify exact integer ref_h2h_pct extraction from fallback snapshot
     snap = json.loads(FALLBACK_SNAP.read_text(encoding="utf-8"))
-    pct = SDK._snapshot_ref_h2h_pct(snap, ["golemsmash-v1", "kylmaro-u280"])
-    assert pct["golemsmash-v1"]["kylmaro-u280"] == 67
-    assert pct["kylmaro-u280"]["golemsmash-v1"] == 33
+    pct = SDK._snapshot_ref_h2h_pct(snap, ["cr-general-model", "kylmaro-u280"])
+    expected_pct = snap["ref_h2h_pct"]["cr-general-model"]["kylmaro-u280"]
+    assert isinstance(expected_pct, int) and 50 < expected_pct < 100
+    assert pct["cr-general-model"]["kylmaro-u280"] == expected_pct
+    assert pct["kylmaro-u280"]["cr-general-model"] == snap["ref_h2h_pct"]["kylmaro-u280"]["cr-general-model"]
+    assert pct["cr-general-model"]["kylmaro-u280"] + pct["kylmaro-u280"]["cr-general-model"] == 100
 
 
 

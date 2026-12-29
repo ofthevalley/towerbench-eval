@@ -8,7 +8,13 @@ https://ofthevalley.cc/blog/towerbench-eval/)::
 
 During local evaluation (``towerbench eval``), reference opponent parameters ``(theta_r, v_r)``
 and the shared deck-matchup matrix ``c(d, e)`` are held fixed at their snapshot values while the
-candidate bot's parameters are estimated by penalized logistic MLE. Both finite-sample Laplace
+candidate bot's parameters are estimated by penalized logistic MLE.
+
+When a snapshot carries a Cut-6 ``"calibration"`` block (``method == "calibrated_elo_v1"``),
+calibrated proficiency ``u(x, d) = s(x, d) - g_d + beta_d`` maps linearly to cell Elo
+``R(x, d) = anchor_A + kappa * u(x, d)`` and meta-weighted Overall Elo
+``R_overall = sum_d w_d * R(x, d)``. Legacy ``0.2.x`` snapshots without a ``"calibration"``
+block fall back seamlessly to the original field-win-rate Elo mapping. Both finite-sample Laplace
 uncertainty and reference-calibration uncertainty are propagated into the 95% confidence interval.
 """
 from __future__ import annotations
@@ -216,6 +222,62 @@ def _field_score_and_grad(
     return O_x, W_x, grad_full, grad_W
 
 
+def _extract_calibration(snapshot: dict[str, Any], deck_order: list[str]) -> dict[str, Any] | None:
+    """Extract and align a Cut-6 Calibrated Elo block (``method == "calibrated_elo_v1"``) if present."""
+    cal = snapshot.get("calibration")
+    if not isinstance(cal, dict) or cal.get("method") != "calibrated_elo_v1":
+        return None
+    if "anchor_A" not in cal or "g" not in cal or "beta" not in cal:
+        return None
+    cal_decks = list(cal.get("deck_order") or deck_order)
+    if len(cal_decks) != len(deck_order):
+        return None
+    idx_map = {str(slug): i for i, slug in enumerate(cal_decks)}
+    if not all(slug in idx_map for slug in deck_order):
+        return None
+    perm = [idx_map[slug] for slug in deck_order]
+    g_raw = np.asarray(cal["g"], dtype=float)
+    beta_raw = np.asarray(cal["beta"], dtype=float)
+    if len(g_raw) != len(cal_decks) or len(beta_raw) != len(cal_decks):
+        return None
+    w_cal: np.ndarray | None = None
+    if "w" in cal and len(cal["w"]) == len(cal_decks):
+        w_tmp = np.asarray(cal["w"], dtype=float)[perm]
+        w_sum = float(np.sum(w_tmp))
+        if w_sum > 0.0:
+            w_cal = w_tmp / w_sum
+    return {
+        "kappa": float(cal.get("kappa", ELO_SCALE)),
+        "anchor_A": float(cal["anchor_A"]),
+        "g": g_raw[perm],
+        "beta": beta_raw[perm],
+        "w_cal": w_cal,
+        "ref_u": cal.get("ref_u") or {},
+        "ref_elo_overall": cal.get("ref_elo_overall") or {},
+    }
+
+
+def _resolve_meta_weights(
+    snapshot: dict[str, Any],
+    deck_order: list[str],
+    cal: dict[str, Any] | None = None,
+) -> np.ndarray:
+    """Resolve normalized meta deck weights from snapshot decks, calibration block, or uniform fallback."""
+    D = len(deck_order)
+    w_map = {
+        str(d["slug"]): float(d["weight"])
+        for d in snapshot.get("decks", [])
+        if d.get("slug") is not None and d.get("weight") is not None
+    }
+    if w_map and all(slug in w_map for slug in deck_order):
+        w = np.array([w_map[slug] for slug in deck_order], dtype=float)
+    elif cal is not None and cal.get("w_cal") is not None:
+        w = np.asarray(cal["w_cal"], dtype=float).copy()
+    else:
+        w = np.array([w_map.get(slug, 1.0 / max(D, 1)) for slug in deck_order], dtype=float)
+    return w / max(float(np.sum(w)), 1e-12)
+
+
 def fit_generalist_local(
     records: list[dict[str, Any]],
     candidate_id: str,
@@ -233,10 +295,8 @@ def fit_generalist_local(
     D = len(deck_order)
     deck_idx = {slug: i for i, slug in enumerate(deck_order)}
 
-    # Meta weights from snapshot decks (may include merged active meta_pool weights)
-    w_map = {str(d["slug"]): float(d["weight"]) for d in snapshot.get("decks", [])}
-    w = np.array([w_map.get(slug, 1.0 / D) for slug in deck_order], dtype=float)
-    w = w / np.sum(w)
+    cal = _extract_calibration(snapshot, deck_order)
+    w = _resolve_meta_weights(snapshot, deck_order, cal)
 
     c_mat = np.asarray(post["shared_m"], dtype=float)
     ref_theta_map: dict[str, np.ndarray] = {
@@ -245,9 +305,10 @@ def fit_generalist_local(
     ref_v_map: dict[str, np.ndarray] = {
         k: np.asarray(v, dtype=float) for k, v in post["ref_v"].items()
     }
-    field_theta = np.asarray(post["field_theta"], dtype=float)
-    field_v = np.asarray(post["field_v"], dtype=float)
-    baseline_wr = float(post["baseline_win_rate"])
+    has_field = "field_theta" in post and "field_v" in post
+    field_theta = np.asarray(post["field_theta"], dtype=float) if has_field else None
+    field_v = np.asarray(post["field_v"], dtype=float) if has_field else None
+    baseline_wr = float(post.get("baseline_win_rate", 0.5))
     baseline_rating = float(post.get("baseline_rating", 1200.0))
 
     ref_elo_se_map = {
@@ -355,48 +416,108 @@ def fit_generalist_local(
     b_x = full[1:1 + D]
     v_x = full[1 + D:]
 
-    O_x, W_x, grad_O_full, grad_W_full = _field_score_and_grad(
-        a_x, b_x, v_x, field_theta, field_v, c_mat, w,
-    )
-    grad_O_u = Z_full.T @ grad_O_full
-    var_O_sample = float(max(grad_O_u @ Sigma_u @ grad_O_u, 1e-12))
-
-    # Elo transformation & delta-method SE + propagated reference calibration uncertainty
-    elo_val = float(baseline_rating + ELO_SCALE * (_logit(O_x) - _logit(baseline_wr)))
-    d_elo_dO = ELO_SCALE / max(O_x * (1.0 - O_x), 1e-9)
-    var_elo_sample = (d_elo_dO ** 2) * var_O_sample
-
     # Propagate correlated reference calibration covariance weighted by game share
     total_cal = sum(used_refs.values())
     ref_var_elo = _ref_calibration_var(used_refs, post, ref_elo_se_map)
 
-    elo_se = float(sqrt(var_elo_sample + ref_var_elo))
-    elo_lo = elo_val - Z95 * elo_se
-    elo_hi = elo_val + Z95 * elo_se
+    O_x: float | None = None
+    W_x: np.ndarray | None = None
+    grad_O_full: np.ndarray | None = None
+    grad_W_full: np.ndarray | None = None
+    if field_theta is not None and field_v is not None:
+        O_x, W_x, grad_O_full, grad_W_full = _field_score_and_grad(
+            a_x, b_x, v_x, field_theta, field_v, c_mat, w,
+        )
 
-    # Convert Elo CI back to meta win-rate CI cleanly
-    wr_lo = float(_sig(_logit(baseline_wr) + (elo_lo - baseline_rating) / ELO_SCALE))
-    wr_hi = float(_sig(_logit(baseline_wr) + (elo_hi - baseline_rating) / ELO_SCALE))
-
-    # Per-deck fitted win rates & CIs
+    wr_lo: float | None = None
+    wr_hi: float | None = None
     per_deck_out: dict[str, dict[str, Any]] = {}
-    for di, slug in enumerate(deck_order):
-        g_w = Z_full.T @ grad_W_full[di]
-        var_wd = float(max(g_w @ Sigma_u @ g_w, 1e-12))
-        wd = float(W_x[di])
-        d_elo_wd = ELO_SCALE / max(wd * (1.0 - wd), 1e-9)
-        deck_elo = float(baseline_rating + ELO_SCALE * (_logit(wd) - _logit(baseline_wr)))
-        deck_se = float(sqrt((d_elo_wd ** 2) * var_wd + ref_var_elo))
-        emp = per_deck_emp[slug]
-        per_deck_out[slug] = {
-            "games": int(emp["games"]),
-            "wins": round(float(emp["wins"]), 2),
-            "empirical_wr": round(float(emp["wins"] / emp["games"]), 4) if emp["games"] else None,
-            "estimated_wr": round(wd, 4),
-            "elo": round(deck_elo, 1),
-            "elo_se": round(deck_se, 1),
-            "elo_ci95": [round(deck_elo - Z95 * deck_se, 1), round(deck_elo + Z95 * deck_se, 1)],
-        }
+
+    if cal is not None:
+        # Cut-6 Calibrated Elo: u_{x,d} = s_{x,d} - g_d + beta_d, R_{x,d} = anchor_A + kappa * u_{x,d}
+        kappa = float(cal["kappa"])
+        anchor_A = float(cal["anchor_A"])
+        g_cal = cal["g"]
+        beta_cal = cal["beta"]
+        s_x = a_x + b_x
+        u_x = s_x - g_cal + beta_cal
+        R_cells = anchor_A + kappa * u_x
+        elo_val = float(w @ R_cells)
+
+        grad_R_ov_full = np.zeros(1 + 2 * D, dtype=float)
+        grad_R_ov_full[0] = kappa
+        grad_R_ov_full[1:1 + D] = kappa * w
+        grad_R_ov_u = Z_full.T @ grad_R_ov_full
+        var_elo_sample = float(max(grad_R_ov_u @ Sigma_u @ grad_R_ov_u, 1e-12))
+
+        elo_se = float(sqrt(var_elo_sample + ref_var_elo))
+        elo_lo = elo_val - Z95 * elo_se
+        elo_hi = elo_val + Z95 * elo_se
+
+        if O_x is not None and grad_O_full is not None:
+            grad_O_u = Z_full.T @ grad_O_full
+            var_O_sample = float(max(grad_O_u @ Sigma_u @ grad_O_u, 1e-12))
+            se_logit_O = sqrt(
+                var_O_sample / (max(O_x * (1.0 - O_x), 1e-9) ** 2)
+                + ref_var_elo / (kappa * kappa)
+            )
+            wr_lo = float(_sig(_logit(O_x) - Z95 * se_logit_O))
+            wr_hi = float(_sig(_logit(O_x) + Z95 * se_logit_O))
+
+        for di, slug in enumerate(deck_order):
+            grad_Rd_full = np.zeros(1 + 2 * D, dtype=float)
+            grad_Rd_full[0] = kappa
+            grad_Rd_full[1 + di] = kappa
+            grad_Rd_u = Z_full.T @ grad_Rd_full
+            var_Rd_sample = float(max(grad_Rd_u @ Sigma_u @ grad_Rd_u, 1e-12))
+            deck_elo = float(R_cells[di])
+            deck_se = float(sqrt(var_Rd_sample + ref_var_elo))
+            emp = per_deck_emp[slug]
+            per_deck_out[slug] = {
+                "games": int(emp["games"]),
+                "wins": round(float(emp["wins"]), 2),
+                "empirical_wr": round(float(emp["wins"] / emp["games"]), 4) if emp["games"] else None,
+                "estimated_wr": round(float(W_x[di]), 4) if W_x is not None else None,
+                "elo": round(deck_elo, 1),
+                "elo_se": round(deck_se, 1),
+                "elo_ci95": [round(deck_elo - Z95 * deck_se, 1), round(deck_elo + Z95 * deck_se, 1)],
+            }
+    else:
+        assert O_x is not None and W_x is not None and grad_O_full is not None and grad_W_full is not None
+        grad_O_u = Z_full.T @ grad_O_full
+        var_O_sample = float(max(grad_O_u @ Sigma_u @ grad_O_u, 1e-12))
+
+        # Legacy 0.2.x Elo transformation & delta-method SE + propagated reference calibration uncertainty
+        elo_val = float(baseline_rating + ELO_SCALE * (_logit(O_x) - _logit(baseline_wr)))
+        d_elo_dO = ELO_SCALE / max(O_x * (1.0 - O_x), 1e-9)
+        var_elo_sample = (d_elo_dO ** 2) * var_O_sample
+
+        elo_se = float(sqrt(var_elo_sample + ref_var_elo))
+        elo_lo = elo_val - Z95 * elo_se
+        elo_hi = elo_val + Z95 * elo_se
+
+        # Convert Elo CI back to meta win-rate CI cleanly
+        wr_lo = float(_sig(_logit(baseline_wr) + (elo_lo - baseline_rating) / ELO_SCALE))
+        wr_hi = float(_sig(_logit(baseline_wr) + (elo_hi - baseline_rating) / ELO_SCALE))
+
+        # Per-deck fitted win rates & CIs
+        for di, slug in enumerate(deck_order):
+            g_w = Z_full.T @ grad_W_full[di]
+            var_wd = float(max(g_w @ Sigma_u @ g_w, 1e-12))
+            wd = float(W_x[di])
+            d_elo_wd = ELO_SCALE / max(wd * (1.0 - wd), 1e-9)
+            deck_elo = float(baseline_rating + ELO_SCALE * (_logit(wd) - _logit(baseline_wr)))
+            deck_se = float(sqrt((d_elo_wd ** 2) * var_wd + ref_var_elo))
+            emp = per_deck_emp[slug]
+            per_deck_out[slug] = {
+                "games": int(emp["games"]),
+                "wins": round(float(emp["wins"]), 2),
+                "empirical_wr": round(float(emp["wins"] / emp["games"]), 4) if emp["games"] else None,
+                "estimated_wr": round(wd, 4),
+                "elo": round(deck_elo, 1),
+                "elo_se": round(deck_se, 1),
+                "elo_ci95": [round(deck_elo - Z95 * deck_se, 1), round(deck_elo + Z95 * deck_se, 1)],
+            }
 
     per_opp_out: dict[str, dict[str, Any]] = {}
     for opp, st in per_opp.items():
@@ -412,14 +533,15 @@ def fit_generalist_local(
 
     return {
         "mode": "generalist",
+        "calibration_method": "calibrated_elo_v1" if cal is not None else "legacy_field_wr",
         "calibrated": total_cal > 0,
         "calibrated_games": total_cal,
         "total_clean_games": len(games),
         "elo": round(elo_val, 1) if total_cal > 0 else None,
         "elo_se": round(elo_se, 1) if total_cal > 0 else None,
         "elo_ci95": [round(elo_lo, 1), round(elo_hi, 1)] if total_cal > 0 else None,
-        "meta_win_rate": round(O_x, 4) if total_cal > 0 else None,
-        "meta_win_rate_ci95": [round(wr_lo, 4), round(wr_hi, 4)] if total_cal > 0 else None,
+        "meta_win_rate": round(O_x, 4) if (total_cal > 0 and O_x is not None) else None,
+        "meta_win_rate_ci95": [round(wr_lo, 4), round(wr_hi, 4)] if (total_cal > 0 and wr_lo is not None and wr_hi is not None) else None,
         "per_opponent": per_opp_out,
         "per_deck": per_deck_out,
         "deck_opponent_matrix": matrix_emp,
@@ -442,16 +564,16 @@ def fit_specialist_local(
     D = len(deck_order)
     deck_idx = {slug: i for i, slug in enumerate(deck_order)}
 
-    w_map = {str(d["slug"]): float(d["weight"]) for d in snapshot.get("decks", [])}
-    w = np.array([w_map.get(slug, 1.0 / D) for slug in deck_order], dtype=float)
-    w = w / np.sum(w)
+    cal = _extract_calibration(snapshot, deck_order)
+    w = _resolve_meta_weights(snapshot, deck_order, cal)
 
     c_mat = np.asarray(post["shared_m"], dtype=float)
     ref_theta_map = {k: np.asarray(v, dtype=float) for k, v in post["ref_theta"].items()}
     ref_v_map = {k: np.asarray(v, dtype=float) for k, v in post["ref_v"].items()}
-    field_theta = np.asarray(post["field_theta"], dtype=float)
-    field_v = np.asarray(post["field_v"], dtype=float)
-    baseline_wr = float(post["baseline_win_rate"])
+    has_field = "field_theta" in post and "field_v" in post
+    field_theta = np.asarray(post["field_theta"], dtype=float) if has_field else None
+    field_v = np.asarray(post["field_v"], dtype=float) if has_field else None
+    baseline_wr = float(post.get("baseline_win_rate", 0.5))
     baseline_rating = float(post.get("baseline_rating", 1200.0))
 
     ref_elo_se_map = {
@@ -514,29 +636,58 @@ def fit_specialist_local(
     else:
         var_eta = 1.0 / prec
 
-    # Map eta -> meta-weighted field win rate on d*
-    N_f = field_theta.shape[0]
-    if in_pool and di is not None:
-        lg = eta - field_theta + c_mat[di][None, :] - field_v[:, di][:, None]
-    else:
-        lg = eta - field_theta
-    P = _sig(lg)  # (N_f, D)
-    dP = P * (1.0 - P)
-    W_star = float(np.einsum("jh,h->", P, w) / max(N_f, 1))
-    dW_deta = float(np.einsum("jh,h->", dP, w) / max(N_f, 1))
-
-    elo_val = float(baseline_rating + ELO_SCALE * (_logit(W_star) - _logit(baseline_wr)))
-    d_elo_deta = (ELO_SCALE / max(W_star * (1.0 - W_star), 1e-9)) * dW_deta
-    var_elo_sample = (d_elo_deta ** 2) * var_eta
+    # Map eta -> optional meta-weighted field win rate on d*
+    W_star: float | None = None
+    dW_deta: float | None = None
+    if field_theta is not None and field_v is not None:
+        N_f = field_theta.shape[0]
+        if in_pool and di is not None:
+            lg = eta - field_theta + c_mat[di][None, :] - field_v[:, di][:, None]
+        else:
+            lg = eta - field_theta
+        P = _sig(lg)  # (N_f, D)
+        dP = P * (1.0 - P)
+        W_star = float(np.einsum("jh,h->", P, w) / max(N_f, 1))
+        dW_deta = float(np.einsum("jh,h->", dP, w) / max(N_f, 1))
 
     total_cal = sum(used_refs.values())
     ref_var_elo = _ref_calibration_var(used_refs, post, ref_elo_se_map)
 
-    elo_se = float(sqrt(var_elo_sample + ref_var_elo))
-    elo_lo = elo_val - Z95 * elo_se
-    elo_hi = elo_val + Z95 * elo_se
-    wr_lo = float(_sig(_logit(baseline_wr) + (elo_lo - baseline_rating) / ELO_SCALE))
-    wr_hi = float(_sig(_logit(baseline_wr) + (elo_hi - baseline_rating) / ELO_SCALE))
+    wr_lo: float | None = None
+    wr_hi: float | None = None
+    if cal is not None:
+        # Cut-6 Calibrated Elo on declared deck d* (or meta-average origin for custom out-of-pool deck)
+        kappa = float(cal["kappa"])
+        anchor_A = float(cal["anchor_A"])
+        g_cal = cal["g"]
+        beta_cal = cal["beta"]
+        if in_pool and di is not None:
+            u_star = eta - float(g_cal[di]) + float(beta_cal[di])
+        else:
+            u_star = eta - float(w @ g_cal)
+        elo_val = float(anchor_A + kappa * u_star)
+        var_elo_sample = (kappa * kappa) * var_eta
+        elo_se = float(sqrt(var_elo_sample + ref_var_elo))
+        elo_lo = elo_val - Z95 * elo_se
+        elo_hi = elo_val + Z95 * elo_se
+        if W_star is not None and dW_deta is not None:
+            se_logit_W = sqrt(
+                ((dW_deta / max(W_star * (1.0 - W_star), 1e-9)) ** 2) * var_eta
+                + ref_var_elo / (kappa * kappa)
+            )
+            wr_lo = float(_sig(_logit(W_star) - Z95 * se_logit_W))
+            wr_hi = float(_sig(_logit(W_star) + Z95 * se_logit_W))
+    else:
+        assert W_star is not None and dW_deta is not None
+        elo_val = float(baseline_rating + ELO_SCALE * (_logit(W_star) - _logit(baseline_wr)))
+        d_elo_deta = (ELO_SCALE / max(W_star * (1.0 - W_star), 1e-9)) * dW_deta
+        var_elo_sample = (d_elo_deta ** 2) * var_eta
+
+        elo_se = float(sqrt(var_elo_sample + ref_var_elo))
+        elo_lo = elo_val - Z95 * elo_se
+        elo_hi = elo_val + Z95 * elo_se
+        wr_lo = float(_sig(_logit(baseline_wr) + (elo_lo - baseline_rating) / ELO_SCALE))
+        wr_hi = float(_sig(_logit(baseline_wr) + (elo_hi - baseline_rating) / ELO_SCALE))
 
     per_opp_out = {}
     for opp, st in per_opp.items():
@@ -560,6 +711,7 @@ def fit_specialist_local(
 
     return {
         "mode": "specialist",
+        "calibration_method": "calibrated_elo_v1" if cal is not None else "legacy_field_wr",
         "matched_pool_slug": matched_pool_slug if in_pool else None,
         "custom_deck_unadjusted_matchups": not in_pool,
         "calibrated": total_cal > 0,
@@ -568,8 +720,8 @@ def fit_specialist_local(
         "elo": round(elo_val, 1) if total_cal > 0 else None,
         "elo_se": round(elo_se, 1) if total_cal > 0 else None,
         "elo_ci95": [round(elo_lo, 1), round(elo_hi, 1)] if total_cal > 0 else None,
-        "meta_win_rate": round(W_star, 4) if total_cal > 0 else None,
-        "meta_win_rate_ci95": [round(wr_lo, 4), round(wr_hi, 4)] if total_cal > 0 else None,
+        "meta_win_rate": round(W_star, 4) if (total_cal > 0 and W_star is not None) else None,
+        "meta_win_rate_ci95": [round(wr_lo, 4), round(wr_hi, 4)] if (total_cal > 0 and wr_lo is not None and wr_hi is not None) else None,
         "per_opponent": per_opp_out,
         "per_deck": per_vs_deck_out,
         "deck_opponent_matrix": matrix_emp,
@@ -705,9 +857,8 @@ def fit_multi_local(
     D = len(deck_order)
     deck_idx = {slug: i for i, slug in enumerate(deck_order)}
 
-    w_map = {str(d["slug"]): float(d["weight"]) for d in snapshot.get("decks", [])}
-    w = np.array([w_map.get(slug, 1.0 / max(D, 1)) for slug in deck_order], dtype=float)
-    w = w / max(float(np.sum(w)), 1e-12)
+    cal = _extract_calibration(snapshot, deck_order)
+    w = _resolve_meta_weights(snapshot, deck_order, cal)
 
     c_mat = np.asarray(post["shared_m"], dtype=float)
     ref_theta_map: dict[str, np.ndarray] = {
@@ -716,9 +867,10 @@ def fit_multi_local(
     ref_v_map: dict[str, np.ndarray] = {
         k: np.asarray(v, dtype=float) for k, v in post["ref_v"].items()
     }
-    field_theta = np.asarray(post["field_theta"], dtype=float)
-    field_v = np.asarray(post["field_v"], dtype=float)
-    baseline_wr = float(post["baseline_win_rate"])
+    has_field = "field_theta" in post and "field_v" in post
+    field_theta = np.asarray(post["field_theta"], dtype=float) if has_field else None
+    field_v = np.asarray(post["field_v"], dtype=float) if has_field else None
+    baseline_wr = float(post.get("baseline_win_rate", 0.5))
     baseline_rating = float(post.get("baseline_rating", 1200.0))
 
     ref_elo_se_map = {
@@ -894,15 +1046,26 @@ def fit_multi_local(
 
         if n_g > 0 and rows_X:
             if is_anc:
-                O_i, _, grad_O_full, _ = _field_score_and_grad(
-                    float(a_vec[i]), zeros_D, zeros_D, field_theta, field_v, c_mat, w,
-                )
-                dO_da = float(grad_O_full[0])
-                var_O = (dO_da ** 2) * float(max(Sigma_a[i, i], 1e-12))
-                elo_i = float(baseline_rating + ELO_SCALE * (_logit(O_i) - _logit(baseline_wr)))
-                d_elo_dO = ELO_SCALE / max(O_i * (1.0 - O_i), 1e-9)
-                elo_se_i = float(sqrt((d_elo_dO ** 2) * var_O + ref_var_elo))
-                mwr_i: float | None = round(O_i, 4)
+                O_i: float | None = None
+                dO_da = 0.0
+                if field_theta is not None and field_v is not None:
+                    O_i, _, grad_O_full, _ = _field_score_and_grad(
+                        float(a_vec[i]), zeros_D, zeros_D, field_theta, field_v, c_mat, w,
+                    )
+                    dO_da = float(grad_O_full[0])
+                if cal is not None:
+                    kappa = float(cal["kappa"])
+                    anchor_A = float(cal["anchor_A"])
+                    u_overall_i = float(a_vec[i]) - float(w @ cal["g"]) + float(w @ cal["beta"])
+                    elo_i = float(anchor_A + kappa * u_overall_i)
+                    elo_se_i = float(sqrt((kappa * kappa) * float(max(Sigma_a[i, i], 1e-12)) + ref_var_elo))
+                else:
+                    assert O_i is not None
+                    var_O = (dO_da ** 2) * float(max(Sigma_a[i, i], 1e-12))
+                    elo_i = float(baseline_rating + ELO_SCALE * (_logit(O_i) - _logit(baseline_wr)))
+                    d_elo_dO = ELO_SCALE / max(O_i * (1.0 - O_i), 1e-9)
+                    elo_se_i = float(sqrt((d_elo_dO ** 2) * var_O + ref_var_elo))
+                mwr_i: float | None = round(O_i, 4) if O_i is not None else None
             else:
                 # Pure relative scale centered at baseline_rating
                 elo_i = float(baseline_rating + ELO_SCALE * float(a_vec[i]))
@@ -931,6 +1094,7 @@ def fit_multi_local(
         }
 
     return {
+        "calibration_method": "calibrated_elo_v1" if cal is not None else "legacy_field_wr",
         "calibrated": bool(anchored_set),
         "total_clean_games": clean_games,
         "bots": bots_out,

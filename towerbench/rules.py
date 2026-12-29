@@ -1,8 +1,8 @@
 """The fixed rules of a TowerBench run (as stated on the site's Technical details page)."""
 
 ENGINE_REPO = "https://github.com/voonhous/crforge"
-ENGINE_TAG = "main-00739ac"
-ENGINE_COMMIT = "00739ac"
+ENGINE_TAG = "main-d2488107"
+ENGINE_COMMIT = "d2488107"
 GAME_DATA = "17.456.261213"
 
 DECISION_TICKS = 5
