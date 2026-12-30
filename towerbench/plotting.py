@@ -947,7 +947,7 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
 
         meta_th = f'<th rowspan="2" class="hm-meta-th">{meta_hdr_html}</th>' if has_meta_col else ""
         hm_html = f"""
-        <section class="card">
+        <section class="card card-hm">
           <div class="card-head">
             <div>
               <h2>{_esc(hm_title)}</h2>
@@ -1748,6 +1748,10 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
     .hero h1 {{ font-size: 21px; }}
     .wrap {{ margin: 9px auto 0; padding: 0; gap: 10px; }}
     .card {{ box-shadow: none; break-inside: avoid; page-break-inside: avoid; padding: 12px 15px; }}
+    .card.card-hm {{ break-inside: auto; page-break-inside: auto; }}
+    .card.card-hm thead {{ display: table-header-group; }}
+    .card.card-hm tfoot {{ display: table-row-group; }}
+    .card.card-hm tr {{ break-inside: avoid; page-break-inside: avoid; }}
     .card-head {{ margin-bottom: 8px; }}
     .kpi {{ box-shadow: none; padding: 10px 13px; }}
     .kpi-val {{ font-size: 23px; }}
@@ -2424,6 +2428,10 @@ def build_multibot_report_html(summary: dict[str, Any], out_dir: str | Path) -> 
     .hero {{ border-radius: 10px; padding: 12px 18px; }}
     .wrap {{ margin: 9px auto 0; padding: 0; gap: 10px; }}
     .card {{ box-shadow: none; break-inside: avoid; page-break-inside: avoid; padding: 12px 15px; }}
+    .card.card-hm {{ break-inside: auto; page-break-inside: auto; }}
+    .card.card-hm thead {{ display: table-header-group; }}
+    .card.card-hm tfoot {{ display: table-row-group; }}
+    .card.card-hm tr {{ break-inside: avoid; page-break-inside: avoid; }}
     .page-break-before {{ break-before: page; page-break-before: always; }}
     footer {{ padding: 8px 0 0; margin-bottom: 0; }}
   }}
