@@ -82,23 +82,23 @@ towerbench eval --bot my_bot:make --deck ./my_deck.json --budget standard
 Example terminal summary (illustrative 180-game `--budget standard` run):
 
 ```text
-TowerBench Local Eval — snapshot 17.456.261213-20261226
-Mode: Generalist (20 meta decks) | Level 11 (cards & towers) | Games: 180 clean (104W–76L)
+TowerBench Local Eval — snapshot 17.456.261213-20261230
+Mode: Generalist (45 meta decks) | Level 11 (cards & towers) | Games: 180 clean (104W–76L)
 
   Win Rate:         57.8%   (104W–76L across 3 opponents)
   Est. Field WR:    85.4%   (projected vs full leaderboard)
 
   Head-to-Head vs Opponents:
-    vs golemsmash-v3                     22W–38L     36.7%
-    vs golemsmash-v1                     35W–25L     58.3%
-    vs kylmaro-entityv2                  47W–13L     78.3%
+    vs cryptonite-v0-6                   22W–38L     36.7%
+    vs ji-1-0                            35W–25L     58.3%
+    vs royalefish-general-12m-v424k-r2   47W–13L     78.3%
 
   Estimated Elo:    ~1554   (95% CI: 1500 .. 1608)  [for reference only]
     Local fixed-reference Elo & CIs may differ from the live leaderboard as the roster and game counts evolve.
 
   Latency (p50):    18.4 ms overall | 17.9 ms non-WAIT | 0 hangs (>3.0s)
 
-Saved ./tb_report/summary.json, ./tb_report/diagnostics.txt, ./tb_report/report.html, ./tb_report/tb_my-bot-v2_180g_1226.pdf, 5 JSONL replays in ./tb_report/replays/
+Saved ./tb_report/summary.json, ./tb_report/diagnostics.txt, ./tb_report/report.html, ./tb_report/tb_my-bot-v2_180g_1230.pdf, 5 JSONL replays in ./tb_report/replays/
 ```
 
 Local evaluations prioritize **empirical Win Rate** and **head-to-head W–L records** against frozen reference checkpoints, with **Est. Field WR** and **Estimated Elo (95% CI)** reported for reference. With `--plots`, the toolkit writes a self-contained `report.html` dashboard, print-ready PDF report (`tb_<bot>_<N>g_<MMDD>.pdf`), and PNG charts.
@@ -151,4 +151,4 @@ If you're interested in a full-roster evaluation and listing on [ofthevalley.cc/
 
 ## License
 
-MIT. Reference opponent weights remain under their respective authors' licenses (MIT / Apache-2.0) and are fetched directly from upstream.
+MIT. Reference opponent weights remain under their respective authors' licenses and are fetched directly from upstream.
