@@ -1,7 +1,7 @@
 """TowerBench evaluation library & CLI for Clash Royale bots targeting crforge."""
 from __future__ import annotations
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 from .adapter import (
     ENEMY_ABILITY_PUBLIC_READS,

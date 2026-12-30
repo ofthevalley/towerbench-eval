@@ -372,7 +372,7 @@ def test_sdk_cli_decks_snapshots_and_compare(tmp_path, capsys):
 
     assert sdk_cli.main(["decks", "--offline", "--json", "-"]) == 0
     decks = json.loads(capsys.readouterr().out)
-    assert len(decks) == 20
+    assert len(decks) == 45
 
     base_p = tmp_path / "base.json"
     cand_p = tmp_path / "cand.json"
@@ -738,7 +738,9 @@ def test_dynamic_opponent_presets_and_404_fallback(tmp_path, monkeypatch, capsys
     assert rc == 0
     payload = json.loads(capsys.readouterr().out)
     ids = {r["id"]: r for r in payload["opponents"]}
-    assert "kylmaro-u280" in ids and ids["kylmaro-u280"]["status"] == "active"
+    assert "cryptonite-v0-6" in ids and ids["cryptonite-v0-6"]["status"] == "active"
+    assert "mastermind-v1" in ids and ids["mastermind-v1"]["status"] == "active"
+    assert "kylmaro-u280" in ids and ids["kylmaro-u280"]["status"] == "withdrawn"
     assert "crrl-ppo-724m-v1" in ids and ids["crrl-ppo-724m-v1"]["status"] == "withdrawn"
 
 
@@ -891,12 +893,12 @@ def test_level_adapted_bot_rescales_hp_and_preserves_sentinels():
 
     # Also verify exact integer ref_h2h_pct extraction from fallback snapshot
     snap = json.loads(FALLBACK_SNAP.read_text(encoding="utf-8"))
-    pct = SDK._snapshot_ref_h2h_pct(snap, ["cr-general-model", "kylmaro-u280"])
-    expected_pct = snap["ref_h2h_pct"]["cr-general-model"]["kylmaro-u280"]
+    pct = SDK._snapshot_ref_h2h_pct(snap, ["cryptonite-v0-5", "kylmaro-u280"])
+    expected_pct = snap["ref_h2h_pct"]["cryptonite-v0-5"]["kylmaro-u280"]
     assert isinstance(expected_pct, int) and 50 < expected_pct < 100
-    assert pct["cr-general-model"]["kylmaro-u280"] == expected_pct
-    assert pct["kylmaro-u280"]["cr-general-model"] == snap["ref_h2h_pct"]["kylmaro-u280"]["cr-general-model"]
-    assert pct["cr-general-model"]["kylmaro-u280"] + pct["kylmaro-u280"]["cr-general-model"] == 100
+    assert pct["cryptonite-v0-5"]["kylmaro-u280"] == expected_pct
+    assert pct["kylmaro-u280"]["cryptonite-v0-5"] == snap["ref_h2h_pct"]["kylmaro-u280"]["cryptonite-v0-5"]
+    assert pct["cryptonite-v0-5"]["kylmaro-u280"] + pct["kylmaro-u280"]["cryptonite-v0-5"] == 100
 
 
 

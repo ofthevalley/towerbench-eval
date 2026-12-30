@@ -10,6 +10,7 @@ REF_ADAPTERS: dict[str, str] = {
     "crforge-onnx": "towerbench.bots.refs.crforge_onnx:make",
     "ss-bban-1p5": "towerbench.bots.refs.crforge_onnx:make",
     "cryptonite-v0-5": "towerbench.bots.refs.cryptonite_v05:make",
+    "cryptonite-v0-6": "towerbench.bots.refs.cryptonite_v05:make_v06",
     "ji-1-0": "towerbench.bots.refs.ji_1_0:make",
     "golemsmash-v1": "towerbench.bots.refs.golemsmash_v1:make",
     "golemsmash-v3": "towerbench.bots.refs.golemsmash_v3:make",

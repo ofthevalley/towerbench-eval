@@ -26,6 +26,9 @@ from .. import Bot
 DEFAULT_URL = "https://huggingface.co/crip-torium/CRYPtonite/resolve/main/CRYPtonite-v0.5.onnx"
 DEFAULT_SHA256 = "8d2cb3658615f3edbee77e044957ae5ea7029a9363f58a1c6c3f6623f2b5f44a"
 MODEL_FILENAME = "CRYPtonite-v0.5.onnx"
+V06_URL = "https://huggingface.co/crip-torium/CRYPtonite/resolve/main/CRYPtonite-v0.6.onnx"
+V06_SHA256 = "7e237ef08dac2227ea7584c965257794314b90d7a912cd54c4a360ad7abfad08"
+V06_FILENAME = "CRYPtonite-v0.6.onnx"
 
 _HAND_SLOTS = 4
 _TILES = 18 * 32
@@ -161,6 +164,7 @@ class CRYPtoniteV05Bot(Bot):
         weights_dir: str | Path | None = None,
         offline: bool = False,
     ) -> None:
+        self.ref_id = str(ref_id)
         if model_path is not None:
             self.model_path = Path(model_path).expanduser()
             if not self.model_path.is_file():
@@ -168,12 +172,14 @@ class CRYPtoniteV05Bot(Bot):
             if sha256 and sha256_file(self.model_path) != sha256:
                 raise ValueError(f"model sha256 mismatch for {self.model_path}")
         else:
+            url_name = Path(str(weights_url).split("?", 1)[0]).name
+            artifact_name = url_name if url_name.endswith(".onnx") else (V06_FILENAME if self.ref_id == "cryptonite-v0-6" else MODEL_FILENAME)
             self.model_path = ensure_artifact(
                 weights_url,
                 fallback_urls=fallback_urls,
                 sha256=sha256,
                 ref_id=ref_id,
-                filename=MODEL_FILENAME,
+                filename=artifact_name,
                 cache_dir=cache_dir,
                 weights_dir=weights_dir,
                 offline=offline,
@@ -269,7 +275,7 @@ class CRYPtoniteV05Bot(Bot):
 
     def describe(self) -> dict[str, Any]:
         return {
-            "kind": "onnx-recurrent-policy CRYPtonite v0.5",
+            "kind": f"onnx-recurrent-policy {self.ref_id}",
             "model_sha256": self.model_sha256,
             "provider": self.provider,
             "temperature": self.temperature,
@@ -277,6 +283,38 @@ class CRYPtoniteV05Bot(Bot):
             "scale_level": self.scale_level,
             "memory_ints": self.memory_ints,
         }
+
+
+def make_v06(
+    *,
+    model_path: str | Path | None = None,
+    ref_id: str = "cryptonite-v0-6",
+    weights_url: str = V06_URL,
+    fallback_urls: tuple[str, ...] = (),
+    sha256: str | None = V06_SHA256,
+    device: str = "cpu",
+    temperature: float = 0.1,
+    intra_threads: int = 1,
+    scale_level: bool = True,
+    cache_dir: Path | None = None,
+    weights_dir: str | Path | None = None,
+    offline: bool = False,
+    **_unused: Any,
+) -> CRYPtoniteV05Bot:
+    return CRYPtoniteV05Bot(
+        model_path=model_path,
+        ref_id=ref_id,
+        weights_url=weights_url,
+        fallback_urls=fallback_urls,
+        sha256=sha256,
+        device=device,
+        temperature=temperature,
+        intra_threads=intra_threads,
+        scale_level=scale_level,
+        cache_dir=cache_dir,
+        weights_dir=weights_dir,
+        offline=offline,
+    )
 
 
 def make(

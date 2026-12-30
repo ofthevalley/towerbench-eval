@@ -284,7 +284,7 @@ def fit_generalist_local(
     snapshot: dict[str, Any],
     *,
     sa: float = 3.0,
-    tau: float = 1.2,
+    tau: float = 0.45,
     sv: float = 0.3,
     iters: int = 40,
 ) -> dict[str, Any]:
