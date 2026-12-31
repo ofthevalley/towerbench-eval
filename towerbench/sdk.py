@@ -905,6 +905,48 @@ class CompareResult:
         )
 
 
+DECK_POOL_CHOICES = ("auto", "full", "top10", "top15")
+
+
+def _resolve_cand_deck_pool(
+    deck_pool: str,
+    n_games: int,
+    snapshot: dict[str, Any],
+    deck_slugs: list[str],
+    deck_probs: np.ndarray,
+) -> tuple[str, list[str], str]:
+    """Resolve candidate deck pool mode, selected deck slugs, and human-readable label.
+
+    ``auto`` scales the representative subset size with budget:
+      - <= 100 games (e.g. ``--budget fast`` 60g): 10 representative decks
+      - <= 300 games (e.g. ``--budget standard`` 180g): 15 representative decks
+      - > 300 games (e.g. ``--budget thorough`` 600g): full meta pool
+    """
+    mode = str(deck_pool or "auto").strip().lower()
+    if mode not in DECK_POOL_CHOICES:
+        raise ValueError(f"unknown deck_pool {deck_pool!r}; choose from {list(DECK_POOL_CHOICES)}")
+    total = len(deck_slugs)
+    if mode == "full" or total <= 10:
+        return "full", list(deck_slugs), f"{total} meta decks (full)"
+    if mode == "top10":
+        k = min(10, total)
+    elif mode == "top15":
+        k = min(15, total)
+    else:  # auto
+        if n_games <= 100:
+            k = min(10, total)
+        elif n_games <= 300:
+            k = min(15, total)
+        else:
+            return "full", list(deck_slugs), f"{total} meta decks (full)"
+    if k >= total:
+        return "full", list(deck_slugs), f"{total} meta decks (full)"
+    subset = LF.select_representative_decks(snapshot, deck_slugs, deck_probs, k)
+    gpd = n_games // max(len(subset), 1)
+    lbl = f"{len(subset)} / {total} representative meta decks (~{gpd}g/deck)" if gpd >= 2 else f"{len(subset)} / {total} representative meta decks"
+    return f"rep{len(subset)}", subset, lbl
+
+
 class Evaluator:
     """Reusable local evaluator caching reference opponents, decks, and a fixed seed schedule."""
 
@@ -914,6 +956,7 @@ class Evaluator:
         deck: Deck | str | Path | dict[str, Any] | None = None,
         opponent_deck: Deck | str | Path | dict[str, Any] | None = None,
         opponents: str | list[str] | dict[str, Any] = "auto",
+        deck_pool: str = "auto",
         budget: str = "standard",
         games: int | None = None,
         seed: int = 42,
@@ -941,6 +984,9 @@ class Evaluator:
         self.offline = bool(offline)
         self.allow_mismatch = bool(allow_mismatch)
         self.include_no_contest = bool(include_no_contest)
+        self.deck_pool_requested = str(deck_pool or "auto").strip().lower()
+        if self.deck_pool_requested not in DECK_POOL_CHOICES:
+            raise ValueError(f"unknown deck_pool {deck_pool!r}; choose from {list(DECK_POOL_CHOICES)}")
         self.hang_watchdog_s = float(hang_watchdog_s)
         self.jvm_args = tuple(jvm_args)
 
@@ -984,6 +1030,17 @@ class Evaluator:
             self.user_deck = Deck.parse(deck, tables=self.tables, pool_decks=self.resolved.decks)
             self.matched_pool_slug = self._deck_canon_to_slug.get(self.user_deck.canonical_key())
             self.pool["__user_deck__"] = self.user_deck.to_pool_entry("__user_deck__")
+            self.deck_pool_resolved = "specialist"
+            self.cand_deck_subset = ["__user_deck__"]
+            self.deck_pool_label = self.user_deck.name
+        else:
+            self.deck_pool_resolved, self.cand_deck_subset, self.deck_pool_label = _resolve_cand_deck_pool(
+                self.deck_pool_requested,
+                self.n_games,
+                self.snapshot,
+                self.deck_slugs,
+                self.deck_probs,
+            )
 
         self.opponent_deck: Deck | None = None
         if opponent_deck is not None:
@@ -1150,16 +1207,43 @@ class Evaluator:
         rng = np.random.default_rng(self.seed)
         specs: list[GameSpec] = []
         n_opp = len(self.opponent_ids)
+
+        # Build candidate deck assignment per pair
+        cand_decks_plan: list[str] = []
+        if self.user_deck is not None:
+            cand_decks_plan = ["__user_deck__"] * n_pairs
+        elif self.deck_pool_resolved != "full" and self.cand_deck_subset:
+            k_sub = len(self.cand_deck_subset)
+            # Round-robin across (deck, opponent) so every cell gets balanced paired games
+            cand_decks_plan = [self.cand_deck_subset[(p_idx // n_opp) % k_sub] for p_idx in range(n_pairs)]
+        elif n_pairs >= len(self.deck_slugs):
+            # Full pool with enough pairs: stratified largest-remainder proportional to meta weights
+            exact = n_pairs * self.deck_probs
+            counts = np.floor(exact).astype(int)
+            # Guarantee every deck appears at least once when n_pairs >= D
+            counts = np.maximum(counts, 1)
+            while int(counts.sum()) > n_pairs:
+                # Trim from highest-count deck with smallest fractional excess
+                cands_trim = [i for i in range(len(counts)) if counts[i] > 1]
+                j = min(cands_trim, key=lambda i: (exact[i] - counts[i], -counts[i]))
+                counts[j] -= 1
+            rem = n_pairs - int(counts.sum())
+            if rem > 0:
+                order = np.lexsort((-self.deck_probs, -(exact - counts)))
+                for i in order[:rem]:
+                    counts[i] += 1
+            cand_decks_plan = [self.deck_slugs[i] for i in range(len(counts)) for _ in range(int(counts[i]))]
+            rng.shuffle(cand_decks_plan)
+        else:
+            cand_decks_plan = [str(rng.choice(self.deck_slugs, p=self.deck_probs)) for _ in range(n_pairs)]
+
         for p_idx in range(n_pairs):
             opp_id = self.opponent_ids[p_idx % n_opp]
             if self.opponent_deck is not None:
                 opp_deck = "__opp_deck__"
             else:
                 opp_deck = str(rng.choice(self.deck_slugs, p=self.deck_probs))
-            if self.user_deck is not None:
-                cand_deck = "__user_deck__"
-            else:
-                cand_deck = str(rng.choice(self.deck_slugs, p=self.deck_probs))
+            cand_deck = cand_decks_plan[p_idx]
             seed_bytes = hashlib.sha256(f"tb-local:{self.seed}:{p_idx}:{opp_id}:{cand_deck}:{opp_deck}".encode()).digest()
             bseed = int.from_bytes(seed_bytes[:8], "big") & 0x7FFFFFFF
             m_id = f"p{p_idx:04d}_{opp_id}"
@@ -1231,7 +1315,7 @@ class Evaluator:
                 records, "__cand__", self.snapshot,
                 include_no_contest=self.include_no_contest,
             )
-            mode_detail = f"{len(self.deck_slugs)} meta decks"
+            mode_detail = self.deck_pool_label
 
         if self.opponent_deck is not None:
             mode_detail = f"{mode_detail} vs opponent: {self.opponent_deck.name}"
@@ -1299,6 +1383,9 @@ class Evaluator:
             "reference_elos": ref_elos,
             "ref_h2h_pct": ref_h2h_pct,
             "deck_weights": deck_weights_map,
+            "deck_pool": self.deck_pool_resolved,
+            "deck_pool_requested": self.deck_pool_requested,
+            "candidate_decks": list(self.cand_deck_subset) if self.user_deck is None else None,
             "mode_detail": mode_detail,
             "deck": self.user_deck.to_crforge_json() if self.user_deck is not None else None,
             "opponent_deck": self.opponent_deck.to_crforge_json() if self.opponent_deck is not None else None,
@@ -1387,9 +1474,16 @@ class Evaluator:
         opp_id_set = set(self.opponent_ids)
         rng = np.random.default_rng(self.seed)
         specs: list[GameSpec] = []
+        use_rep_subset = (self.user_deck is None and self.deck_pool_resolved != "full" and bool(self.cand_deck_subset))
+        k_sub = len(self.cand_deck_subset) if use_rep_subset else 0
         for m_idx, (a_id, b_id) in enumerate(matchup_pairs):
             for p_idx in range(pairs_per_matchup):
-                d_a = "__user_deck__" if self.user_deck is not None else str(rng.choice(self.deck_slugs, p=self.deck_probs))
+                if self.user_deck is not None:
+                    d_a = "__user_deck__"
+                elif use_rep_subset:
+                    d_a = self.cand_deck_subset[p_idx % k_sub]
+                else:
+                    d_a = str(rng.choice(self.deck_slugs, p=self.deck_probs))
                 if self.opponent_deck is not None and b_id in opp_id_set:
                     d_b = "__opp_deck__"
                 else:
@@ -1467,7 +1561,7 @@ class Evaluator:
         }
 
         mode_str = "specialist" if self.user_deck is not None else "generalist"
-        mode_detail = self.user_deck.name if self.user_deck is not None else f"{len(self.deck_slugs)} meta decks"
+        mode_detail = self.user_deck.name if self.user_deck is not None else self.deck_pool_label
         if self.opponent_deck is not None:
             mode_detail = f"{mode_detail} vs opponent: {self.opponent_deck.name}"
         summary_data: dict[str, Any] = {
@@ -1475,6 +1569,9 @@ class Evaluator:
             "unofficial_elo_estimate": True,
             "mode": mode_str,
             "mode_detail": mode_detail,
+            "deck_pool": self.deck_pool_resolved,
+            "deck_pool_requested": self.deck_pool_requested,
+            "candidate_decks": list(self.cand_deck_subset) if self.user_deck is None else None,
             "opponent_deck": self.opponent_deck.to_crforge_json() if self.opponent_deck is not None else None,
             "snapshot_id": self.resolved.snapshot_id,
             "snapshot_source": self.resolved.source,

@@ -231,6 +231,89 @@ def _extract_cand_games(
     return out
 
 
+def select_representative_decks(
+    snapshot: dict[str, Any],
+    deck_slugs: list[str],
+    deck_probs: np.ndarray | list[float],
+    k: int,
+) -> list[str]:
+    """Deterministically pick ``k`` representative decks via greedy weighted k-medoids on ``(ref_theta, c)``.
+
+    Spans distinct skill/matchup archetypes while weighting coverage by meta share, so small budgets
+    keep low bias on Overall Elo while achieving dense per-deck cell counts. Falls back to top-``k``
+    by meta weight if the snapshot lacks a posterior block. Returned slugs are ordered by descending
+    meta weight.
+    """
+    slugs = [str(s) for s in deck_slugs]
+    D = len(slugs)
+    if k <= 0 or k >= D:
+        return list(slugs)
+    w = np.asarray(deck_probs, dtype=float)
+    w_sum = float(np.sum(w))
+    w = (w / w_sum) if w_sum > 0 else np.full(D, 1.0 / max(D, 1), dtype=float)
+
+    post = snapshot.get("posterior") if isinstance(snapshot, dict) else None
+    post_order = list(post.get("deck_order") or ()) if isinstance(post, dict) else []
+    ref_theta = (post.get("ref_theta") or {}) if isinstance(post, dict) else {}
+    shared_m = post.get("shared_m") if isinstance(post, dict) else None
+
+    feats_list: list[np.ndarray] = []
+    if post_order and all(s in post_order for s in slugs):
+        idx_map = {str(s): i for i, s in enumerate(post_order)}
+        perm = [idx_map[s] for s in slugs]
+        if ref_theta:
+            rows = []
+            for th_raw in ref_theta.values():
+                if len(th_raw) == len(post_order):
+                    th = np.asarray(th_raw, dtype=float)[perm]
+                    rows.append(th - float(w @ th))
+            if rows:
+                B = np.vstack(rows)
+                sd = float(np.std(B))
+                if sd > 1e-8:
+                    feats_list.append(B / sd)
+        if shared_m is not None and len(shared_m) == len(post_order):
+            c_mat = np.asarray(shared_m, dtype=float)[np.ix_(perm, perm)]
+            u, sv, _ = np.linalg.svd(c_mat, full_matrices=False)
+            n_pc = min(6, len(sv))
+            if n_pc > 0:
+                pc = (u[:, :n_pc] * sv[:n_pc]).T
+                sd_c = float(np.std(pc))
+                if sd_c > 1e-8:
+                    feats_list.append(pc / sd_c)
+
+    if not feats_list:
+        top_idx = sorted(range(D), key=lambda i: (-w[i], slugs[i]))[:k]
+        return [slugs[i] for i in top_idx]
+
+    feats = np.vstack(feats_list)  # (F, D)
+    dist2 = np.sum((feats[:, :, None] - feats[:, None, :]) ** 2, axis=0)  # (D, D)
+
+    first = int(max(range(D), key=lambda i: (w[i], -i)))
+    chosen = [first]
+    chosen_set = {first}
+    cur_min = dist2[:, first].copy()
+    for _ in range(k - 1):
+        best_i = -1
+        best_key: tuple[float, float, str] | None = None
+        for i in range(D):
+            if i in chosen_set:
+                continue
+            obj = float(w @ np.minimum(cur_min, dist2[:, i]))
+            key = (round(obj, 12), -float(w[i]), slugs[i])
+            if best_key is None or key < best_key:
+                best_key = key
+                best_i = i
+        if best_i < 0:
+            break
+        chosen.append(best_i)
+        chosen_set.add(best_i)
+        cur_min = np.minimum(cur_min, dist2[:, best_i])
+
+    chosen.sort(key=lambda i: (-float(w[i]), slugs[i]))
+    return [slugs[i] for i in chosen]
+
+
 def _null_space_1d(w: np.ndarray) -> np.ndarray:
     """Orthonormal basis Z (D x D-1) orthogonal to weights vector w."""
     w = np.asarray(w, float).reshape(1, -1)

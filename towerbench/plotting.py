@@ -1813,6 +1813,7 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
         <div class="hero-meta">
           <span>Level: <strong>{card_level}</strong> (cards &amp; towers)</span>
           <span>Games: <strong>{total_games}</strong> paired</span>
+          {f'<span>Decks: <strong>{_esc(mode_detail)}</strong></span>' if mode_detail else ''}
           <span>Snapshot: <strong class="mono">{_esc(snap_id)}</strong></span>
           {f'<span>Lookahead: <strong>PublicLookahead</strong></span>' if uses_lookahead else ''}
           {f'<span>Seed: <strong class="mono">{_esc(seed)}</strong></span>' if seed is not None else ''}

@@ -189,6 +189,7 @@ def cmd_eval(a) -> int:
         deck=a.deck,
         opponent_deck=a.opponent_deck,
         opponents=opps,
+        deck_pool=a.deck_pool,
         budget=a.budget,
         games=a.games,
         seed=a.seed,
@@ -388,6 +389,8 @@ def add_sdk_subcommands(sub) -> None:
                         help="card and tower level (default: 11 Tournament Standard; e.g. 16 for Path of Legends; Level-11 refs auto-adapt)")
     p_eval.add_argument("--budget", choices=list(sdk.BUDGET_GAMES), default="standard",
                         help="preset game count: fast (60), standard (180), thorough (600)")
+    p_eval.add_argument("--deck-pool", choices=list(sdk.DECK_POOL_CHOICES), default="auto",
+                        help="generalist candidate deck pool: auto (budget-scaled: 10 at fast, 15 at standard, full at thorough), full (all meta decks), top10, or top15")
     p_eval.add_argument("--games", type=int, default=None, help="exact game count override (takes precedence over --budget)")
     p_eval.add_argument("--opponents", default="auto",
                         help="auto | top | mid | entry | onnx | all | none | select | comma-separated refs and/or alias=module:fn")
