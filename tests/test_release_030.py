@@ -326,7 +326,7 @@ def test_cut6_calibrated_elo_multi_local_and_legacy_02x_fallback():
 
 
 def test_mastermind_v1_registration_and_metadata():
-    assert tb.__version__ == "0.3.0"
+    assert tuple(int(x) for x in tb.__version__.split(".")) >= (0, 3, 0)
     assert REFS.REF_ADAPTERS["mastermind-v1"] == "towerbench.bots.refs.mastermind_v1:make"
     assert MM.DEFAULT_WEIGHTS_SHA256 == "b6cdfdbeb722ad5202749f63187d874ef12c1113d7c7d38af689fc4946186514"
     assert MM.DEFAULT_SOURCE_COMMIT == "ca07ef4e56e1af3bc80d3e6a61b13f8f03bda0f8"

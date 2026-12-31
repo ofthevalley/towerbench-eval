@@ -103,6 +103,19 @@ Saved ./tb_report/summary.json, ./tb_report/diagnostics.txt, ./tb_report/report.
 
 Local evaluations prioritize **empirical Win Rate** and **head-to-head W–L records** against frozen reference checkpoints, with **Est. Field WR** and **Estimated Elo (95% CI)** reported for reference. With `--plots`, the toolkit writes a self-contained `report.html` dashboard, print-ready PDF report (`tb_<bot>_<N>g_<MMDD>.pdf`), and PNG charts.
 
+Sections in the PDF report unlock automatically as sample size grows so small runs stay clean and noise-free:
+
+| Section | Quick | Standard | Thorough |
+|---|:---:|:---:|:---:|
+| KPIs, H2H vs Opponents, Elo Ladder, No-Contest Banner | ✓ | ✓ | ✓ |
+| Play Style | ✓ | ✓ | ✓ |
+| Crown Margin & Game Phase Breakdown | ✓ | ✓ | ✓ |
+| Runtime & Health Diagnostics | ✓ | ✓ | ✓ |
+| Game Duration — Wins vs. Losses | — | ✓ | ✓ |
+| Your Deck vs. Opponent Bot Heatmap | — | ✓ | ✓ |
+| Per-Deck Est. Elo | — | — | ✓ |
+| Matchups vs. Opponent's Deck | — | — | ✓ |
+
 
 ## Python SDK
 

@@ -421,8 +421,9 @@ class EvalResult:
             for opp, st in per_opp.items():
                 wr = 100.0 * st["win_rate"] if st.get("win_rate") is not None else 0.0
                 wl = _fmt_wl(float(st.get("wins", 0.0)), int(st.get("games", 0)))
-                loc = " [local]" if (ref_elos_d.get(opp) or {}).get("local") else ""
-                lines.append(f"    vs {(opp + loc):<33s} {wl:<10s} {wr:5.1f}%")
+                rm = ref_elos_d.get(opp) or {}
+                tag = " [local]" if rm.get("local") else (f" [{rm['locked_deck']}]" if rm.get("locked_deck") else "")
+                lines.append(f"    vs {(opp + tag):<33s} {wl:<10s} {wr:5.1f}%")
 
         lines.append("")
         if d.get("elo") is not None and d.get("elo_ci95"):
@@ -554,7 +555,7 @@ def _format_no_contest_cli_warning(nc: dict[str, Any]) -> list[str]:
         ]
         if opp_parts:
             out.append(f"  Affected matchups: {', '.join(opp_parts)}")
-        out.append("  Official TowerBench leaderboards exclude these games; Elo may be skewed.")
+        out.append("  These games are excluded by default; Elo may be skewed.")
         out.append(bar)
         return out
     out = [
@@ -567,6 +568,110 @@ def _format_no_contest_cli_warning(nc: dict[str, Any]) -> list[str]:
     out.append("  This usually indicates a learned wait-deadlock or broken opening policy.")
     out.append("  To override and score these games anyway, re-run with: --include-no-contest")
     out.append(bar)
+    return out
+
+
+def _compute_play_style(
+    records: list[dict[str, Any]],
+    candidate_id: str,
+    *,
+    include_no_contest: bool = False,
+) -> dict[str, Any]:
+    """Compute website-matching play style metrics from completed games."""
+    n = 0
+    wins = 0
+    c3_wins = 0
+    ot_cnt = 0
+    sum_dur_s = 0.0
+    sum_dur_m = 0.0
+    sum_cp = 0
+    sum_fp_s = 0.0
+    n_fp = 0
+    tot_cards_act = 0
+    bridge_cards = 0
+    e1x_cards = 0
+    e1x_min = 0.0
+    sum_ts_n = 0
+    sum_own = 0
+    sum_left = 0
+    for rec in records:
+        if rec.get("fault") is not None or rec.get("truncated"):
+            continue
+        if not include_no_contest and LF.is_no_contest_record(rec):
+            continue
+        seats = rec.get("seats") or rec.get("bots")
+        if not isinstance(seats, (list, tuple)) or len(seats) != 2:
+            continue
+        if seats[0] == candidate_id:
+            si = 0
+        elif seats[1] == candidate_id:
+            si = 1
+        else:
+            continue
+        score0 = rec.get("score_seat0")
+        if score0 is None:
+            continue
+        y = float(score0) if si == 0 else (1.0 - float(score0))
+        et = float(rec.get("end_tick") or 0)
+        if et <= 0:
+            continue
+        n += 1
+        dur_s = et / 20.0
+        sum_dur_s += dur_s
+        sum_dur_m += et / 1200.0
+        if et > 3600:
+            ot_cnt += 1
+        crowns = rec.get("crowns")
+        if y == 1.0:
+            wins += 1
+            if isinstance(crowns, (list, tuple)) and len(crowns) == 2 and int(crowns[si]) == 3:
+                c3_wins += 1
+        cps = rec.get("card_plays")
+        if isinstance(cps, (list, tuple)) and len(cps) == 2 and cps[si] is not None:
+            sum_cp += int(cps[si])
+        fpt = rec.get("first_play_tick")
+        if isinstance(fpt, (list, tuple)) and len(fpt) == 2 and fpt[si] is not None and int(fpt[si]) >= 0:
+            sum_fp_s += float(fpt[si]) / 20.0
+            n_fp += 1
+        ts = rec.get("tile_stats")
+        if isinstance(ts, (list, tuple)) and len(ts) == 2 and isinstance(ts[si], dict):
+            sum_ts_n += int(ts[si].get("n", 0))
+            sum_own += int(ts[si].get("own_half", 0))
+            sum_left += int(ts[si].get("left_half", 0))
+        acts = rec.get("actions")
+        if isinstance(acts, (list, tuple)) and len(acts) == 2 and isinstance(acts[si], list):
+            e1x_min += min(et, 2400.0) / 1200.0
+            for item in acts[si]:
+                if isinstance(item, (list, tuple)) and len(item) >= 2:
+                    tick, aid = int(item[0]), int(item[1])
+                    if 0 <= aid < 2304:
+                        tot_cards_act += 1
+                        if ((aid % 576) // 18) >= 11:
+                            bridge_cards += 1
+                        if tick <= 2400:
+                            e1x_cards += 1
+    if n == 0:
+        return {}
+    dur_sec = int(round(sum_dur_s / n))
+    out: dict[str, Any] = {
+        "games": n,
+        "duration": f"{dur_sec // 60}:{dur_sec % 60:02d}",
+        "duration_sec": dur_sec,
+        "ot_rate": int(round(100.0 * ot_cnt / n)),
+    }
+    if wins > 0:
+        out["three_crown_pct"] = int(round(100.0 * c3_wins / wins))
+    if n_fp > 0:
+        out["first_play_s"] = round(sum_fp_s / n_fp, 1)
+    if sum_dur_m > 0 and sum_cp > 0:
+        out["cards_per_min"] = round(sum_cp / sum_dur_m, 1)
+    if tot_cards_act > 0:
+        out["bridge_pct"] = int(round(100.0 * bridge_cards / tot_cards_act))
+    if e1x_min > 0 and tot_cards_act > 0:
+        out["early_cards_1x"] = round(e1x_cards / e1x_min, 1)
+    if sum_ts_n > 0:
+        out["forward_pct"] = int(round(100.0 * (sum_ts_n - sum_own) / sum_ts_n))
+        out["left_lane_pct"] = int(round(100.0 * sum_left / sum_ts_n))
     return out
 
 
@@ -1050,8 +1155,15 @@ class Evaluator:
         # Resolve and cache opponent roster entries once (with graceful fallback on withdrawn/404 models)
         self.opponent_warnings: list[str] = []
         self.custom_opponent_ids: set[str] = set()
+        self.opponent_locked_decks: dict[str, str] = {}
         self.opponent_entries: list[dict[str, Any]] = self._init_opponents(opponents)
         self.opponent_ids: list[str] = [e["id"] for e in self.opponent_entries]
+        for r in self.resolved.reference_opponents:
+            rid = str(r.get("id") or "")
+            if rid in self.opponent_ids and r.get("locked_deck"):
+                ld = str(r["locked_deck"])
+                if ld in self.pool:
+                    self.opponent_locked_decks[rid] = ld
         self._schedule_specs: list[GameSpec] = self._build_schedule() if self.opponent_ids else []
 
     def _init_opponents(self, opponents: str | list[str] | dict[str, Any]) -> list[dict[str, Any]]:
@@ -1237,10 +1349,13 @@ class Evaluator:
         else:
             cand_decks_plan = [str(rng.choice(self.deck_slugs, p=self.deck_probs)) for _ in range(n_pairs)]
 
+        locked_map = getattr(self, "opponent_locked_decks", None) or {}
         for p_idx in range(n_pairs):
             opp_id = self.opponent_ids[p_idx % n_opp]
             if self.opponent_deck is not None:
                 opp_deck = "__opp_deck__"
+            elif opp_id in locked_map:
+                opp_deck = locked_map[opp_id]
             else:
                 opp_deck = str(rng.choice(self.deck_slugs, p=self.deck_probs))
             cand_deck = cand_decks_plan[p_idx]
@@ -1328,7 +1443,12 @@ class Evaluator:
             fit["elo_ci95"] = None
 
         ref_elos = {
-            r["id"]: {"elo": r.get("snapshot_elo"), "elo_se": r.get("snapshot_elo_se")}
+            r["id"]: {
+                "elo": r.get("snapshot_elo"),
+                "elo_se": r.get("snapshot_elo_se"),
+                **({"specialist_only": True} if r.get("specialist_only") else {}),
+                **({"locked_deck": str(r["locked_deck"])} if r.get("locked_deck") else {}),
+            }
             for r in self.resolved.reference_opponents
             if r["id"] in self.opponent_ids
         }
@@ -1353,6 +1473,7 @@ class Evaluator:
         deck_weights_map = {slug: round(float(p), 5) for slug, p in zip(self.deck_slugs, self.deck_probs)}
         ref_h2h_pct = _snapshot_ref_h2h_pct(self.snapshot, self.opponent_ids)
         compact_outcomes = LF._extract_cand_games(records, "__cand__", include_no_contest=self.include_no_contest)
+        play_style = _compute_play_style(records, "__cand__", include_no_contest=self.include_no_contest)
         cand_meta = (run_out.get("bots") or {}).get("__cand__") or {}
         uses_lookahead = bool(cand_meta.get("needs_oracle", False))
         runtime["needs_oracle"] = uses_lookahead
@@ -1390,6 +1511,7 @@ class Evaluator:
             "deck": self.user_deck.to_crforge_json() if self.user_deck is not None else None,
             "opponent_deck": self.opponent_deck.to_crforge_json() if self.opponent_deck is not None else None,
             "runtime": runtime,
+            "play_style": play_style,
             "diagnostics": diag,
             "outcomes": compact_outcomes,
             **fit,
@@ -1486,6 +1608,8 @@ class Evaluator:
                     d_a = str(rng.choice(self.deck_slugs, p=self.deck_probs))
                 if self.opponent_deck is not None and b_id in opp_id_set:
                     d_b = "__opp_deck__"
+                elif b_id in (getattr(self, "opponent_locked_decks", None) or {}):
+                    d_b = self.opponent_locked_decks[b_id]
                 else:
                     d_b = str(rng.choice(self.deck_slugs, p=self.deck_probs))
                 sb = hashlib.sha256(f"tb-multi:{self.seed}:{m_idx}:{p_idx}:{a_id}:{b_id}:{d_a}:{d_b}".encode()).digest()
@@ -1544,7 +1668,12 @@ class Evaluator:
         mfit = LF.fit_multi_local(records, all_local, self.snapshot, include_no_contest=self.include_no_contest)
 
         ref_elos = {
-            r["id"]: {"elo": r.get("snapshot_elo"), "elo_se": r.get("snapshot_elo_se")}
+            r["id"]: {
+                "elo": r.get("snapshot_elo"),
+                "elo_se": r.get("snapshot_elo_se"),
+                **({"specialist_only": True} if r.get("specialist_only") else {}),
+                **({"locked_deck": str(r["locked_deck"])} if r.get("locked_deck") else {}),
+            }
             for r in self.resolved.reference_opponents
             if r["id"] in self.opponent_ids
         }
@@ -1853,6 +1982,8 @@ def list_opponents(
             "license": r.get("license"),
             "default": bool(r.get("default", False)),
             "status": str(r.get("status") or "active"),
+            "specialist_only": bool(r.get("specialist_only", False)),
+            "locked_deck": r.get("locked_deck"),
             "cached": REF.is_reference_cached(r, cache_dir=cache_dir, weights_dir=weights_dir),
             "runnable": runnable,
             "unavailable_reason": reason,
