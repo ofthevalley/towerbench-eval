@@ -910,6 +910,7 @@ def test_opponent_deck_generalist_vs_specialist():
         tables=tables,
         envs=2,
         offline=True,
+        include_no_contest=True,
     )
     assert h2h.data["deck"] is None
     assert h2h.data["opponent_deck"] is not None

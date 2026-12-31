@@ -1657,6 +1657,12 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
   .hm-sw-new {{ background: linear-gradient(135deg, rgba(79,131,204,0.26) 50%, rgba(212,106,118,0.26) 50%); border: 1.5px solid rgba(36, 59, 122, 0.72); }}
   .hm-sw-snap {{ background: linear-gradient(135deg, rgba(79,131,204,0.22) 50%, rgba(212,106,118,0.22) 50%); border: 1px solid #cbd5e1; }}
   .hm-grad {{ display: inline-block; width: 64px; height: 8px; border-radius: 999px; background: linear-gradient(90deg, rgba(212,106,118,0.30), #ffffff 50%, rgba(79,131,204,0.30)); border: 1px solid var(--line); }}
+  .nc-banner {{ background: #fff7ed; border: 1.5px solid #ea580c; border-left: 6px solid #c2410c; border-radius: 10px; padding: 12px 16px; color: #7c2d12; break-inside: avoid; page-break-inside: avoid; }}
+  .nc-banner.nc-override {{ background: #fef2f2; border-color: #dc2626; border-left-color: #991b1b; color: #7f1d1d; }}
+  .nc-title {{ font-size: 13px; font-weight: 800; margin-bottom: 4px; }}
+  .nc-body {{ font-size: 11.8px; line-height: 1.45; }}
+  .nc-body code {{ font-family: var(--font-mono); font-size: 11px; background: rgba(0, 0, 0, 0.06); padding: 1px 5px; border-radius: 4px; }}
+  .nc-meta {{ font-size: 11px; margin-top: 5px; opacity: 0.92; }}
   .mu-delta {{ font-weight: 700; }}
   .mu-pos {{ color: #2c5694; }}
   .mu-neg {{ color: var(--red); }}
@@ -1737,6 +1743,26 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
   .beh-box {{ background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; }}
   .beh-k {{ font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }}
   .beh-v {{ font-size: 14px; font-weight: 800; color: var(--text); margin-top: 3px; white-space: nowrap; }}
+  .nc-banner {{
+    background: #fff7ed;
+    border: 1.5px solid #ea580c;
+    border-left: 6px solid #c2410c;
+    border-radius: 10px;
+    padding: 12px 16px;
+    color: #7c2d12;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }}
+  .nc-banner.nc-override {{
+    background: #fef2f2;
+    border-color: #dc2626;
+    border-left-color: #991b1b;
+    color: #7f1d1d;
+  }}
+  .nc-title {{ font-size: 13px; font-weight: 800; letter-spacing: -0.01em; margin-bottom: 4px; }}
+  .nc-body {{ font-size: 11.8px; line-height: 1.45; }}
+  .nc-body code {{ font-family: var(--font-mono); font-size: 11px; background: rgba(0, 0, 0, 0.06); padding: 1px 5px; border-radius: 4px; }}
+  .nc-meta {{ font-size: 11px; margin-top: 5px; opacity: 0.92; }}
 
   footer {{ max-width: 1080px; margin: 0 auto 24px; padding: 0 20px; font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }}
 
@@ -1797,6 +1823,7 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
   </header>
 
   <main class="wrap">
+    {_render_no_contest_banner_html(summary.get("no_contest"))}
     <section class="kpi-grid">
       <div class="kpi">
         <div class="kpi-label">Eval Mode</div>
@@ -1929,6 +1956,50 @@ def _render_html_with_browser(html_path: Path, pdf_path: Path, png_path: Path, *
         except Exception:
             continue
     return False
+
+
+def _render_no_contest_banner_html(nc: dict[str, Any] | None) -> str:
+    """Render a prominent HTML/PDF warning banner when mutual-stall no-contest games occurred."""
+    if not isinstance(nc, dict):
+        return ""
+    cnt = int(nc.get("count") or 0)
+    if cnt <= 0:
+        return ""
+    tot = int(nc.get("total_completed") or cnt)
+    pct = 100.0 * cnt / max(tot, 1)
+    by_opp = nc.get("by_opponent") or {}
+    opp_parts = [f"{_esc(k)} ({int(v)})" for k, v in list(by_opp.items())[:6]]
+    if len(by_opp) > 6:
+        opp_parts.append(f"+{len(by_opp) - 6} more")
+    opp_line = (
+        f'<div class="nc-meta"><strong>Affected matchups:</strong> {", ".join(opp_parts)}</div>'
+        if opp_parts
+        else ""
+    )
+    if nc.get("included_override"):
+        title = f"Mutual-Stall No-Contest Warning ({cnt} / {tot} games, {pct:.1f}%) — Scored via Override"
+        body = (
+            "Neither side played a card before 180 s (end of regulation) in these games. "
+            "They were <strong>included in scoring &amp; Elo via <code>--include-no-contest</code></strong>. "
+            "Official TowerBench leaderboards exclude mutual-stall no-contests, so this Elo estimate may be skewed."
+        )
+        cls = "nc-banner nc-override"
+    else:
+        title = f"Mutual-Stall No-Contest Warning ({cnt} / {tot} games, {pct:.1f}%) — Excluded from Scoring"
+        body = (
+            "Neither side played a card before 180 s (end of regulation) in these games, so they were "
+            "<strong>excluded from win rate &amp; Elo calibration</strong> (matching official TowerBench rules). "
+            "This typically indicates a learned mutual-wait deadlock or broken opening policy. "
+            "To override and score these games anyway, re-run with <code>--include-no-contest</code>."
+        )
+        cls = "nc-banner"
+    return (
+        f'<section class="{cls}" role="alert">'
+        f'<div class="nc-title">&#9888; {title}</div>'
+        f'<div class="nc-body">{body}</div>'
+        f'{opp_line}'
+        f'</section>'
+    )
 
 
 def _save_matplotlib_fallback(summary: dict[str, Any], out: Path, *, write_pdf: bool) -> list[Path]:
@@ -2416,6 +2487,12 @@ def build_multibot_report_html(summary: dict[str, Any], out_dir: str | Path) -> 
   .hm-sw-new {{ background: linear-gradient(135deg, rgba(79,131,204,0.26) 50%, rgba(212,106,118,0.26) 50%); border: 1.5px solid rgba(36, 59, 122, 0.72); }}
   .hm-sw-snap {{ background: linear-gradient(135deg, rgba(79,131,204,0.22) 50%, rgba(212,106,118,0.22) 50%); border: 1px solid #cbd5e1; }}
   .hm-grad {{ display: inline-block; width: 64px; height: 8px; border-radius: 999px; background: linear-gradient(90deg, rgba(212,106,118,0.30), #ffffff 50%, rgba(79,131,204,0.30)); border: 1px solid var(--line); }}
+  .nc-banner {{ background: #fff7ed; border: 1.5px solid #ea580c; border-left: 6px solid #c2410c; border-radius: 10px; padding: 12px 16px; color: #7c2d12; break-inside: avoid; page-break-inside: avoid; }}
+  .nc-banner.nc-override {{ background: #fef2f2; border-color: #dc2626; border-left-color: #991b1b; color: #7f1d1d; }}
+  .nc-title {{ font-size: 13px; font-weight: 800; margin-bottom: 4px; }}
+  .nc-body {{ font-size: 11.8px; line-height: 1.45; }}
+  .nc-body code {{ font-family: var(--font-mono); font-size: 11px; background: rgba(0, 0, 0, 0.06); padding: 1px 5px; border-radius: 4px; }}
+  .nc-meta {{ font-size: 11px; margin-top: 5px; opacity: 0.92; }}
 
   footer {{ max-width: 1080px; margin: 0 auto 16px; padding: 0 20px; font-size: 10.5px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }}
   @media print {{
@@ -2450,6 +2527,7 @@ def build_multibot_report_html(summary: dict[str, Any], out_dir: str | Path) -> 
   </header>
 
   <main class="wrap">
+    {_render_no_contest_banner_html(summary.get("no_contest"))}
     <section class="kpi-grid">
       <div class="kpi kpi-primary">
         <div class="kpi-label">Top Local Bot</div>

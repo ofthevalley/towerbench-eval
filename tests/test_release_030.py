@@ -191,8 +191,8 @@ def test_cut6_calibrated_elo_generalist_recovers_reference_exact():
                     })
                     gid += 1
 
-    fit = LF.fit_generalist_local(recs, "__cand__", snap)
-    fit_nocov = LF.fit_generalist_local(recs, "__cand__", snap_nocov)
+    fit = LF.fit_generalist_local(recs, "__cand__", snap, tau=1.2)
+    fit_nocov = LF.fit_generalist_local(recs, "__cand__", snap_nocov, tau=1.2)
 
     assert fit["calibrated"] is True
     assert fit["calibration_method"] == "calibrated_elo_v1"

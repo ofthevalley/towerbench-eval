@@ -454,6 +454,11 @@ class EvalResult:
         if adapter_warns:
             lines.append(f"  Adapter health:   WARNING — {'; '.join(adapter_warns)} (run `towerbench test`)")
 
+        nc = d.get("no_contest") or {}
+        if int(nc.get("count", 0)) > 0:
+            lines.append("")
+            lines.extend(_format_no_contest_cli_warning(nc))
+
         sat = [opp for opp, st in per_opp.items()
                if st.get("games", 0) >= 10 and st.get("win_rate") in (0.0, 1.0)]
         if sat and len(per_opp) > 1:
@@ -522,7 +527,47 @@ class MultiEvalResult:
             wr = 100.0 * float(b.get("win_rate") or 0.0)
             wl = f"{int(round(w_n))}W–{max(0, g_n - int(round(w_n)))}L"
             lines.append(f"  {idx:<3d} {bid:<28s} {elo_s:>10s}  {ci_s:<13s}  {wl:<11s}  {wr:5.1f}%")
+        nc = d.get("no_contest") or {}
+        if int(nc.get("count", 0)) > 0:
+            lines.append("")
+            lines.extend(_format_no_contest_cli_warning(nc))
         return "\n".join(lines)
+
+
+def _format_no_contest_cli_warning(nc: dict[str, Any]) -> list[str]:
+    """Build a prominent CLI warning block when mutual-stall no-contest games occurred."""
+    cnt = int(nc.get("count") or 0)
+    if cnt <= 0:
+        return []
+    tot = int(nc.get("total_completed") or cnt)
+    pct = 100.0 * cnt / max(tot, 1)
+    by_opp = nc.get("by_opponent") or {}
+    opp_parts = [f"{k} ({v})" for k, v in list(by_opp.items())[:5]]
+    if len(by_opp) > 5:
+        opp_parts.append(f"+{len(by_opp) - 5} more")
+    bar = "  " + "=" * 74
+    if nc.get("included_override"):
+        out = [
+            bar,
+            f"  WARNING: {cnt}/{tot} games ({pct:.1f}%) were MUTUAL-STALL NO-CONTESTS",
+            "  (neither side played a card before 180 s) — SCORED via --include-no-contest.",
+        ]
+        if opp_parts:
+            out.append(f"  Affected matchups: {', '.join(opp_parts)}")
+        out.append("  Official TowerBench leaderboards exclude these games; Elo may be skewed.")
+        out.append(bar)
+        return out
+    out = [
+        bar,
+        f"  WARNING: {cnt}/{tot} games ({pct:.1f}%) were MUTUAL-STALL NO-CONTESTS",
+        "  (neither side played a card before 180 s) and were EXCLUDED from scoring & Elo!",
+    ]
+    if opp_parts:
+        out.append(f"  Affected matchups: {', '.join(opp_parts)}")
+    out.append("  This usually indicates a learned wait-deadlock or broken opening policy.")
+    out.append("  To override and score these games anyway, re-run with: --include-no-contest")
+    out.append(bar)
+    return out
 
 
 def _parse_bot_spec(item: str) -> tuple[str, str]:
@@ -882,6 +927,7 @@ class Evaluator:
         cache_dir: Path | None = None,
         offline: bool = False,
         allow_mismatch: bool = False,
+        include_no_contest: bool = False,
         hang_watchdog_s: float = R.HANG_WATCHDOG_S,
         jvm_args=(),
     ) -> None:
@@ -894,6 +940,7 @@ class Evaluator:
         self.cache_dir = cache_dir
         self.offline = bool(offline)
         self.allow_mismatch = bool(allow_mismatch)
+        self.include_no_contest = bool(include_no_contest)
         self.hang_watchdog_s = float(hang_watchdog_s)
         self.jvm_args = tuple(jvm_args)
 
@@ -1176,10 +1223,14 @@ class Evaluator:
         if self.user_deck is not None:
             fit = LF.fit_specialist_local(
                 records, "__cand__", self.snapshot, matched_pool_slug=self.matched_pool_slug,
+                include_no_contest=self.include_no_contest,
             )
             mode_detail = self.user_deck.name
         else:
-            fit = LF.fit_generalist_local(records, "__cand__", self.snapshot)
+            fit = LF.fit_generalist_local(
+                records, "__cand__", self.snapshot,
+                include_no_contest=self.include_no_contest,
+            )
             mode_detail = f"{len(self.deck_slugs)} meta decks"
 
         if self.opponent_deck is not None:
@@ -1199,7 +1250,10 @@ class Evaluator:
         }
         # Estimate anchored Elo ± CI for any custom/local opponents played alongside official refs
         if self.custom_opponent_ids and not self.resolved.version_mismatch_warning:
-            mfit = LF.fit_multi_local(records, ["__cand__", *sorted(self.custom_opponent_ids)], self.snapshot)
+            mfit = LF.fit_multi_local(
+                records, ["__cand__", *sorted(self.custom_opponent_ids)], self.snapshot,
+                include_no_contest=self.include_no_contest,
+            )
             for cid in sorted(self.custom_opponent_ids):
                 cb = (mfit.get("bots") or {}).get(cid)
                 if cb and cb.get("elo") is not None:
@@ -1214,7 +1268,7 @@ class Evaluator:
 
         deck_weights_map = {slug: round(float(p), 5) for slug, p in zip(self.deck_slugs, self.deck_probs)}
         ref_h2h_pct = _snapshot_ref_h2h_pct(self.snapshot, self.opponent_ids)
-        compact_outcomes = LF._extract_cand_games(records, "__cand__")
+        compact_outcomes = LF._extract_cand_games(records, "__cand__", include_no_contest=self.include_no_contest)
         cand_meta = (run_out.get("bots") or {}).get("__cand__") or {}
         uses_lookahead = bool(cand_meta.get("needs_oracle", False))
         runtime["needs_oracle"] = uses_lookahead
@@ -1393,7 +1447,7 @@ class Evaluator:
             records = run_out["records"]
 
         all_local = list(dict.fromkeys([*local_ids, *sorted(self.custom_opponent_ids)]))
-        mfit = LF.fit_multi_local(records, all_local, self.snapshot)
+        mfit = LF.fit_multi_local(records, all_local, self.snapshot, include_no_contest=self.include_no_contest)
 
         ref_elos = {
             r["id"]: {"elo": r.get("snapshot_elo"), "elo_se": r.get("snapshot_elo_se")}
@@ -1500,6 +1554,7 @@ def test(
     tables: str | Path | None = None,
     offline: bool = False,
     allow_mismatch: bool = True,
+    include_no_contest: bool = False,
     hang_watchdog_s: float = R.HANG_WATCHDOG_S,
     jvm_args=(),
     name: str | None = None,
@@ -1580,6 +1635,7 @@ def head_to_head(
     envs: int = 8,
     offline: bool = False,
     allow_mismatch: bool = True,
+    include_no_contest: bool = False,
     hang_watchdog_s: float = R.HANG_WATCHDOG_S,
     jvm_args=(),
     level: int | None = None,
@@ -1635,7 +1691,10 @@ def head_to_head(
     recs = res["records"]
     rt = _aggregate_runtime_stats(recs, "__cand__")
     checks_ok = rt["bot_errors"] == 0 and rt["hangs"] == 0 and rt["illegal_actions"] == 0
-    stats = LF.head_to_head_stats(recs, "__cand__", "__base__", min_delta_elo=min_delta_elo, alpha=alpha)
+    stats = LF.head_to_head_stats(
+        recs, "__cand__", "__base__",
+        min_delta_elo=min_delta_elo, alpha=alpha, include_no_contest=include_no_contest,
+    )
     cand_label = candidate if isinstance(candidate, str) else getattr(candidate, "__name__", type(candidate).__name__)
     diag = build_diagnostic_analytics(
         recs,

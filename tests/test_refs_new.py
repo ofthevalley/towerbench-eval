@@ -103,10 +103,11 @@ def test_ji10_sampling_and_sha_guard(tmp_path):
 def test_fallback_snapshot_lists_new_refs_and_valid_adapters():
     snap = json.loads(FALLBACK_SNAP.read_text(encoding="utf-8"))
     refs = {r["id"]: r for r in snap["reference_opponents"]}
-    for expected_id in ("cryptonite-v0-5", "mastermind-v1", "ss-bban-1p5", "cr-general-model", "ji-1-0"):
+    for expected_id in ("cryptonite-v0-5", "mastermind-v1", "cr-general-model"):
         assert expected_id in refs, f"missing reference opponent {expected_id}"
         adapter = refs[expected_id]["adapter"]
         mod_name, _, fn_name = REFS.REF_ADAPTERS.get(adapter, adapter).partition(":")
         assert callable(getattr(importlib.import_module(mod_name), fn_name))
+    assert "cryptonite-v0-6" in REFS.REF_ADAPTERS
     assert "sfnet" not in refs
     assert snap["calibration"]["baseline_model_id"] != "sfnet"

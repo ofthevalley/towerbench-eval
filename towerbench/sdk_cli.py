@@ -201,6 +201,7 @@ def cmd_eval(a) -> int:
         weights_dir=a.weights_dir,
         offline=a.offline,
         allow_mismatch=a.allow_mismatch,
+        include_no_contest=a.include_no_contest,
         jvm_args=a.jvm_arg or [],
     )
     if a.bots:
@@ -398,6 +399,8 @@ def add_sdk_subcommands(sub) -> None:
     p_eval.add_argument("--offline", action="store_true")
     p_eval.add_argument("--weights-dir", default=None, help="local directory containing pre-downloaded reference weights")
     p_eval.add_argument("--allow-mismatch", action="store_true", help="allow running uncalibrated if crforge version differs")
+    p_eval.add_argument("--include-no-contest", action="store_true",
+                        help="override default exclusion and score mutual-stall no-contest games (no card by either side before 180 s)")
     p_eval.add_argument("--install", default=None)
     p_eval.add_argument("--tables", default=None)
     p_eval.add_argument("--envs", type=int, default=8)

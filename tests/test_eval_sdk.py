@@ -738,7 +738,8 @@ def test_dynamic_opponent_presets_and_404_fallback(tmp_path, monkeypatch, capsys
     assert rc == 0
     payload = json.loads(capsys.readouterr().out)
     ids = {r["id"]: r for r in payload["opponents"]}
-    assert "kylmaro-u280" in ids and ids["kylmaro-u280"]["status"] == "active"
+    assert "cryptonite-v0-5" in ids and ids["cryptonite-v0-5"]["status"] == "active"
+    assert "mastermind-v1" in ids and ids["mastermind-v1"]["status"] == "active"
     assert "crrl-ppo-724m-v1" in ids and ids["crrl-ppo-724m-v1"]["status"] == "withdrawn"
 
 
