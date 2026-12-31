@@ -26,6 +26,60 @@ import numpy as np
 
 ELO_SCALE = 400.0 / np.log(10.0)
 Z95 = 1.959963984540054
+NO_CONTEST_OPEN_TICK = 3600  # 180 s (end of regulation); mutual stall if neither side plays before this
+
+
+def is_no_contest_record(rec: dict[str, Any], *, open_tick: int = NO_CONTEST_OPEN_TICK) -> bool:
+    """Return True if a completed game is a mutual-stall no-contest (no card by either side before 180 s)."""
+    et = rec.get("end_tick")
+    if et is None or int(et) <= int(open_tick):
+        return False
+    fpt = rec.get("first_play_tick")
+    if not isinstance(fpt, (list, tuple)) or len(fpt) != 2:
+        return False
+    valid = [int(t) for t in fpt if t is not None and int(t) >= 0]
+    return (not valid) or (min(valid) > int(open_tick))
+
+
+def summarize_no_contest(
+    records: list[dict[str, Any]],
+    candidate_id: str | None = None,
+    *,
+    include_no_contest: bool = False,
+    open_tick: int = NO_CONTEST_OPEN_TICK,
+) -> dict[str, Any]:
+    """Summarize mutual-stall no-contest games across completed records."""
+    count = 0
+    total_completed = 0
+    by_opp: dict[str, int] = {}
+    for rec in records:
+        if rec.get("fault") is not None or rec.get("truncated"):
+            continue
+        seats = rec.get("seats") or rec.get("bots")
+        if not isinstance(seats, (list, tuple)) or len(seats) != 2:
+            continue
+        if candidate_id is not None:
+            if seats[0] == candidate_id:
+                opp = str(seats[1])
+            elif seats[1] == candidate_id:
+                opp = str(seats[0])
+            else:
+                continue
+        else:
+            opp = f"{seats[0]} vs {seats[1]}"
+        total_completed += 1
+        if is_no_contest_record(rec, open_tick=open_tick):
+            count += 1
+            by_opp[opp] = by_opp.get(opp, 0) + 1
+    return {
+        "count": count,
+        "total_completed": total_completed,
+        "excluded": bool(count > 0 and not include_no_contest),
+        "included_override": bool(count > 0 and include_no_contest),
+        "open_tick": int(open_tick),
+        "rule": f"neither side played a card before {int(open_tick) // 20} s (tick {int(open_tick)})",
+        "by_opponent": dict(sorted(by_opp.items(), key=lambda kv: (-kv[1], kv[0]))),
+    }
 
 
 def _sig(x):
@@ -85,11 +139,19 @@ def wilson_ci(wins: float, n: int, z: float = Z95) -> tuple[float, float]:
     return (max(0.0, center - half), min(1.0, center + half))
 
 
-def _extract_cand_games(records: list[dict[str, Any]], candidate_id: str) -> list[dict[str, Any]]:
+def _extract_cand_games(
+    records: list[dict[str, Any]],
+    candidate_id: str,
+    *,
+    include_no_contest: bool = False,
+) -> list[dict[str, Any]]:
     """Normalize clean completed games from the candidate's perspective."""
     out: list[dict[str, Any]] = []
     for rec in records:
         if rec.get("fault") is not None or rec.get("truncated"):
+            continue
+        no_contest = is_no_contest_record(rec)
+        if no_contest and not include_no_contest:
             continue
         score0 = rec.get("score_seat0")
         if score0 is None:
@@ -119,6 +181,7 @@ def _extract_cand_games(records: list[dict[str, Any]], candidate_id: str) -> lis
             "cand_deck": cand_deck,
             "opp_deck": opp_deck,
             "y": y,
+            "no_contest": no_contest,
         }
         crowns = rec.get("crowns")
         if isinstance(crowns, (list, tuple)) and len(crowns) == 2:
@@ -166,6 +229,89 @@ def _extract_cand_games(records: list[dict[str, Any]], candidate_id: str) -> lis
                     row[f"non_wait_{k}_ms"] = float(nw[seat][k])
         out.append(row)
     return out
+
+
+def select_representative_decks(
+    snapshot: dict[str, Any],
+    deck_slugs: list[str],
+    deck_probs: np.ndarray | list[float],
+    k: int,
+) -> list[str]:
+    """Deterministically pick ``k`` representative decks via greedy weighted k-medoids on ``(ref_theta, c)``.
+
+    Spans distinct skill/matchup archetypes while weighting coverage by meta share, so small budgets
+    keep low bias on Overall Elo while achieving dense per-deck cell counts. Falls back to top-``k``
+    by meta weight if the snapshot lacks a posterior block. Returned slugs are ordered by descending
+    meta weight.
+    """
+    slugs = [str(s) for s in deck_slugs]
+    D = len(slugs)
+    if k <= 0 or k >= D:
+        return list(slugs)
+    w = np.asarray(deck_probs, dtype=float)
+    w_sum = float(np.sum(w))
+    w = (w / w_sum) if w_sum > 0 else np.full(D, 1.0 / max(D, 1), dtype=float)
+
+    post = snapshot.get("posterior") if isinstance(snapshot, dict) else None
+    post_order = list(post.get("deck_order") or ()) if isinstance(post, dict) else []
+    ref_theta = (post.get("ref_theta") or {}) if isinstance(post, dict) else {}
+    shared_m = post.get("shared_m") if isinstance(post, dict) else None
+
+    feats_list: list[np.ndarray] = []
+    if post_order and all(s in post_order for s in slugs):
+        idx_map = {str(s): i for i, s in enumerate(post_order)}
+        perm = [idx_map[s] for s in slugs]
+        if ref_theta:
+            rows = []
+            for th_raw in ref_theta.values():
+                if len(th_raw) == len(post_order):
+                    th = np.asarray(th_raw, dtype=float)[perm]
+                    rows.append(th - float(w @ th))
+            if rows:
+                B = np.vstack(rows)
+                sd = float(np.std(B))
+                if sd > 1e-8:
+                    feats_list.append(B / sd)
+        if shared_m is not None and len(shared_m) == len(post_order):
+            c_mat = np.asarray(shared_m, dtype=float)[np.ix_(perm, perm)]
+            u, sv, _ = np.linalg.svd(c_mat, full_matrices=False)
+            n_pc = min(6, len(sv))
+            if n_pc > 0:
+                pc = (u[:, :n_pc] * sv[:n_pc]).T
+                sd_c = float(np.std(pc))
+                if sd_c > 1e-8:
+                    feats_list.append(pc / sd_c)
+
+    if not feats_list:
+        top_idx = sorted(range(D), key=lambda i: (-w[i], slugs[i]))[:k]
+        return [slugs[i] for i in top_idx]
+
+    feats = np.vstack(feats_list)  # (F, D)
+    dist2 = np.sum((feats[:, :, None] - feats[:, None, :]) ** 2, axis=0)  # (D, D)
+
+    first = int(max(range(D), key=lambda i: (w[i], -i)))
+    chosen = [first]
+    chosen_set = {first}
+    cur_min = dist2[:, first].copy()
+    for _ in range(k - 1):
+        best_i = -1
+        best_key: tuple[float, float, str] | None = None
+        for i in range(D):
+            if i in chosen_set:
+                continue
+            obj = float(w @ np.minimum(cur_min, dist2[:, i]))
+            key = (round(obj, 12), -float(w[i]), slugs[i])
+            if best_key is None or key < best_key:
+                best_key = key
+                best_i = i
+        if best_i < 0:
+            break
+        chosen.append(best_i)
+        chosen_set.add(best_i)
+        cur_min = np.minimum(cur_min, dist2[:, best_i])
+
+    chosen.sort(key=lambda i: (-float(w[i]), slugs[i]))
+    return [slugs[i] for i in chosen]
 
 
 def _null_space_1d(w: np.ndarray) -> np.ndarray:
@@ -287,9 +433,11 @@ def fit_generalist_local(
     tau: float = 0.45,
     sv: float = 0.3,
     iters: int = 40,
+    include_no_contest: bool = False,
 ) -> dict[str, Any]:
     """Fixed-reference Generalist calibration against a TowerBench snapshot."""
-    games = _extract_cand_games(records, candidate_id)
+    nc_summary = summarize_no_contest(records, candidate_id, include_no_contest=include_no_contest)
+    games = _extract_cand_games(records, candidate_id, include_no_contest=include_no_contest)
     post = snapshot["posterior"]
     deck_order: list[str] = list(post["deck_order"])
     D = len(deck_order)
@@ -545,6 +693,7 @@ def fit_generalist_local(
         "per_opponent": per_opp_out,
         "per_deck": per_deck_out,
         "deck_opponent_matrix": matrix_emp,
+        "no_contest": nc_summary,
     }
 
 
@@ -556,9 +705,11 @@ def fit_specialist_local(
     matched_pool_slug: str | None = None,
     sa: float = 3.0,
     iters: int = 40,
+    include_no_contest: bool = False,
 ) -> dict[str, Any]:
     """Fixed-reference Specialist calibration for a candidate locked to a single deck."""
-    games = _extract_cand_games(records, candidate_id)
+    nc_summary = summarize_no_contest(records, candidate_id, include_no_contest=include_no_contest)
+    games = _extract_cand_games(records, candidate_id, include_no_contest=include_no_contest)
     post = snapshot["posterior"]
     deck_order: list[str] = list(post["deck_order"])
     D = len(deck_order)
@@ -725,6 +876,7 @@ def fit_specialist_local(
         "per_opponent": per_opp_out,
         "per_deck": per_vs_deck_out,
         "deck_opponent_matrix": matrix_emp,
+        "no_contest": nc_summary,
     }
 
 
@@ -789,14 +941,19 @@ def head_to_head_stats(
     *,
     min_delta_elo: float = 0.0,
     alpha: float = 0.05,
+    include_no_contest: bool = False,
 ) -> dict[str, Any]:
     """Paired seat-swapped head-to-head statistics between candidate and baseline."""
-    games = [g for g in _extract_cand_games(records, candidate_id) if g["opp_id"] == baseline_id]
+    nc_summary = summarize_no_contest(records, candidate_id, include_no_contest=include_no_contest)
+    games = [
+        g for g in _extract_cand_games(records, candidate_id, include_no_contest=include_no_contest)
+        if g["opp_id"] == baseline_id
+    ]
     if not games:
         return {
             "games": 0, "pairs": 0, "wins": 0.0, "win_rate": None,
             "win_rate_ci95": None, "delta_elo": None, "delta_ci95": None,
-            "p_value": 1.0, "improved": False,
+            "p_value": 1.0, "improved": False, "no_contest": nc_summary,
         }
     # Group seat-swapped pairs by (seed, cand_deck, opp_deck)
     by_pair: dict[tuple, list[float]] = {}
@@ -842,6 +999,7 @@ def fit_multi_local(
     *,
     sa: float = 3.0,
     iters: int = 40,
+    include_no_contest: bool = False,
 ) -> dict[str, Any]:
     """Joint Bradley-Terry fit for multiple local bots/custom opponents anchored to snapshot refs.
 
@@ -908,9 +1066,12 @@ def fit_multi_local(
         elif y_a == 0.0:
             cell["losses"] += 1
 
+    nc_summary = summarize_no_contest(records, None, include_no_contest=include_no_contest)
     clean_games = 0
     for rec in records:
         if rec.get("fault"):
+            continue
+        if not include_no_contest and is_no_contest_record(rec):
             continue
         bots = rec.get("bots") or []
         decks = rec.get("decks") or []
@@ -1099,6 +1260,7 @@ def fit_multi_local(
         "total_clean_games": clean_games,
         "bots": bots_out,
         "h2h": h2h,
+        "no_contest": nc_summary,
     }
 
 

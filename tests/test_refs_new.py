@@ -18,7 +18,6 @@ FALLBACK_SNAP = Path(__file__).resolve().parents[1] / "towerbench" / "data" / "f
 
 def test_new_ref_adapters_registered_and_importable():
     for ref_id, expected in (
-        ("cryptonite-v0-6", "towerbench.bots.refs.cryptonite_v05:make_v06"),
         ("cryptonite-v0-5", "towerbench.bots.refs.cryptonite_v05:make"),
         ("ji-1-0", "towerbench.bots.refs.ji_1_0:make"),
         ("ss-bban-1p5", "towerbench.bots.refs.crforge_onnx:make"),
@@ -97,10 +96,6 @@ def test_ji10_sampling_and_sha_guard(tmp_path):
     good_sha = hashlib.sha256(b"not-an-onnx-file").hexdigest()
     bot_c = CRYP.make(model_path=fake, sha256=good_sha)
     assert bot_c.model_sha256 == good_sha
-    bot_c6 = CRYP.make_v06(model_path=fake, sha256=good_sha)
-    assert bot_c6.model_sha256 == good_sha
-    assert bot_c6.ref_id == "cryptonite-v0-6"
-    assert "cryptonite-v0-6" in bot_c6.describe()["kind"]
     bot_j = JI.make(model_path=fake, sha256=good_sha)
     assert bot_j.model_sha256 == good_sha
 
@@ -108,10 +103,11 @@ def test_ji10_sampling_and_sha_guard(tmp_path):
 def test_fallback_snapshot_lists_new_refs_and_valid_adapters():
     snap = json.loads(FALLBACK_SNAP.read_text(encoding="utf-8"))
     refs = {r["id"]: r for r in snap["reference_opponents"]}
-    for expected_id in ("cryptonite-v0-6", "cryptonite-v0-5", "mastermind-v1", "ji-1-0"):
+    for expected_id in ("cryptonite-v0-5", "mastermind-v1", "cr-general-model"):
         assert expected_id in refs, f"missing reference opponent {expected_id}"
         adapter = refs[expected_id]["adapter"]
         mod_name, _, fn_name = REFS.REF_ADAPTERS.get(adapter, adapter).partition(":")
         assert callable(getattr(importlib.import_module(mod_name), fn_name))
+    assert "cryptonite-v0-6" in REFS.REF_ADAPTERS
     assert "sfnet" not in refs
     assert snap["calibration"]["baseline_model_id"] != "sfnet"

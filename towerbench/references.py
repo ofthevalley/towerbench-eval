@@ -692,6 +692,9 @@ def select_reference_opponents(
     warnings: list[str] = []
     runnable: list[dict[str, Any]] = []
     for r in refs:
+        # Never auto-select specialist-only references in presets; users must specify them explicitly by ID.
+        if r.get("specialist_only"):
+            continue
         ok, reason = is_reference_runnable(r, allow_withdrawn=False, cache_dir=cache_dir, weights_dir=weights_dir)
         if ok:
             runnable.append(r)
@@ -732,6 +735,8 @@ def nearest_fallback_candidates(
     pool: list[dict[str, Any]] = []
     for r in refs:
         if r["id"] in excluded_ids:
+            continue
+        if r.get("specialist_only"):
             continue
         if onnx_only and str(r.get("runtime") or "").lower() != "onnxruntime":
             continue

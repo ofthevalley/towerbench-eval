@@ -19,6 +19,8 @@ REF_ADAPTERS: dict[str, str] = {
     "crrl-ppo-724m-v1": "towerbench.bots.refs.crrl_ppo_724m:make",
     "royalefish-general-12m-v424k-r2": "towerbench.bots.refs.royalefish_12m:make",
     "mastermind-v1": "towerbench.bots.refs.mastermind_v1:make",
+    "hog26-specialist-v0-2": "towerbench.bots.refs.hog26_specialist:make_v02",
+    "hog26-specialist-v0-1": "towerbench.bots.refs.hog26_specialist:make_v01",
 }
 
 __all__ = ["REF_ADAPTERS", "build_reference_roster_entry"]

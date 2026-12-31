@@ -421,8 +421,9 @@ class EvalResult:
             for opp, st in per_opp.items():
                 wr = 100.0 * st["win_rate"] if st.get("win_rate") is not None else 0.0
                 wl = _fmt_wl(float(st.get("wins", 0.0)), int(st.get("games", 0)))
-                loc = " [local]" if (ref_elos_d.get(opp) or {}).get("local") else ""
-                lines.append(f"    vs {(opp + loc):<33s} {wl:<10s} {wr:5.1f}%")
+                rm = ref_elos_d.get(opp) or {}
+                tag = " [local]" if rm.get("local") else (f" [{rm['locked_deck']}]" if rm.get("locked_deck") else "")
+                lines.append(f"    vs {(opp + tag):<33s} {wl:<10s} {wr:5.1f}%")
 
         lines.append("")
         if d.get("elo") is not None and d.get("elo_ci95"):
@@ -453,6 +454,11 @@ class EvalResult:
             adapter_warns.append(f"{rt['stalled_games']}/{d.get('total_games', d['total_clean_games'])} game(s) stalled at 10 elixir{tk_s}")
         if adapter_warns:
             lines.append(f"  Adapter health:   WARNING — {'; '.join(adapter_warns)} (run `towerbench test`)")
+
+        nc = d.get("no_contest") or {}
+        if int(nc.get("count", 0)) > 0:
+            lines.append("")
+            lines.extend(_format_no_contest_cli_warning(nc))
 
         sat = [opp for opp, st in per_opp.items()
                if st.get("games", 0) >= 10 and st.get("win_rate") in (0.0, 1.0)]
@@ -522,7 +528,151 @@ class MultiEvalResult:
             wr = 100.0 * float(b.get("win_rate") or 0.0)
             wl = f"{int(round(w_n))}W–{max(0, g_n - int(round(w_n)))}L"
             lines.append(f"  {idx:<3d} {bid:<28s} {elo_s:>10s}  {ci_s:<13s}  {wl:<11s}  {wr:5.1f}%")
+        nc = d.get("no_contest") or {}
+        if int(nc.get("count", 0)) > 0:
+            lines.append("")
+            lines.extend(_format_no_contest_cli_warning(nc))
         return "\n".join(lines)
+
+
+def _format_no_contest_cli_warning(nc: dict[str, Any]) -> list[str]:
+    """Build a prominent CLI warning block when mutual-stall no-contest games occurred."""
+    cnt = int(nc.get("count") or 0)
+    if cnt <= 0:
+        return []
+    tot = int(nc.get("total_completed") or cnt)
+    pct = 100.0 * cnt / max(tot, 1)
+    by_opp = nc.get("by_opponent") or {}
+    opp_parts = [f"{k} ({v})" for k, v in list(by_opp.items())[:5]]
+    if len(by_opp) > 5:
+        opp_parts.append(f"+{len(by_opp) - 5} more")
+    bar = "  " + "=" * 74
+    if nc.get("included_override"):
+        out = [
+            bar,
+            f"  WARNING: {cnt}/{tot} games ({pct:.1f}%) were MUTUAL-STALL NO-CONTESTS",
+            "  (neither side played a card before 180 s) — SCORED via --include-no-contest.",
+        ]
+        if opp_parts:
+            out.append(f"  Affected matchups: {', '.join(opp_parts)}")
+        out.append("  These games are excluded by default; Elo may be skewed.")
+        out.append(bar)
+        return out
+    out = [
+        bar,
+        f"  WARNING: {cnt}/{tot} games ({pct:.1f}%) were MUTUAL-STALL NO-CONTESTS",
+        "  (neither side played a card before 180 s) and were EXCLUDED from scoring & Elo!",
+    ]
+    if opp_parts:
+        out.append(f"  Affected matchups: {', '.join(opp_parts)}")
+    out.append("  This usually indicates a learned wait-deadlock or broken opening policy.")
+    out.append("  To override and score these games anyway, re-run with: --include-no-contest")
+    out.append(bar)
+    return out
+
+
+def _compute_play_style(
+    records: list[dict[str, Any]],
+    candidate_id: str,
+    *,
+    include_no_contest: bool = False,
+) -> dict[str, Any]:
+    """Compute website-matching play style metrics from completed games."""
+    n = 0
+    wins = 0
+    c3_wins = 0
+    ot_cnt = 0
+    sum_dur_s = 0.0
+    sum_dur_m = 0.0
+    sum_cp = 0
+    sum_fp_s = 0.0
+    n_fp = 0
+    tot_cards_act = 0
+    bridge_cards = 0
+    e1x_cards = 0
+    e1x_min = 0.0
+    sum_ts_n = 0
+    sum_own = 0
+    sum_left = 0
+    for rec in records:
+        if rec.get("fault") is not None or rec.get("truncated"):
+            continue
+        if not include_no_contest and LF.is_no_contest_record(rec):
+            continue
+        seats = rec.get("seats") or rec.get("bots")
+        if not isinstance(seats, (list, tuple)) or len(seats) != 2:
+            continue
+        if seats[0] == candidate_id:
+            si = 0
+        elif seats[1] == candidate_id:
+            si = 1
+        else:
+            continue
+        score0 = rec.get("score_seat0")
+        if score0 is None:
+            continue
+        y = float(score0) if si == 0 else (1.0 - float(score0))
+        et = float(rec.get("end_tick") or 0)
+        if et <= 0:
+            continue
+        n += 1
+        dur_s = et / 20.0
+        sum_dur_s += dur_s
+        sum_dur_m += et / 1200.0
+        if et > 3600:
+            ot_cnt += 1
+        crowns = rec.get("crowns")
+        if y == 1.0:
+            wins += 1
+            if isinstance(crowns, (list, tuple)) and len(crowns) == 2 and int(crowns[si]) == 3:
+                c3_wins += 1
+        cps = rec.get("card_plays")
+        if isinstance(cps, (list, tuple)) and len(cps) == 2 and cps[si] is not None:
+            sum_cp += int(cps[si])
+        fpt = rec.get("first_play_tick")
+        if isinstance(fpt, (list, tuple)) and len(fpt) == 2 and fpt[si] is not None and int(fpt[si]) >= 0:
+            sum_fp_s += float(fpt[si]) / 20.0
+            n_fp += 1
+        ts = rec.get("tile_stats")
+        if isinstance(ts, (list, tuple)) and len(ts) == 2 and isinstance(ts[si], dict):
+            sum_ts_n += int(ts[si].get("n", 0))
+            sum_own += int(ts[si].get("own_half", 0))
+            sum_left += int(ts[si].get("left_half", 0))
+        acts = rec.get("actions")
+        if isinstance(acts, (list, tuple)) and len(acts) == 2 and isinstance(acts[si], list):
+            e1x_min += min(et, 2400.0) / 1200.0
+            for item in acts[si]:
+                if isinstance(item, (list, tuple)) and len(item) >= 2:
+                    tick, aid = int(item[0]), int(item[1])
+                    if 0 <= aid < 2304:
+                        tot_cards_act += 1
+                        if ((aid % 576) // 18) >= 11:
+                            bridge_cards += 1
+                        if tick <= 2400:
+                            e1x_cards += 1
+    if n == 0:
+        return {}
+    dur_sec = int(round(sum_dur_s / n))
+    out: dict[str, Any] = {
+        "games": n,
+        "duration": f"{dur_sec // 60}:{dur_sec % 60:02d}",
+        "duration_sec": dur_sec,
+        "ot_rate": int(round(100.0 * ot_cnt / n)),
+    }
+    if wins > 0:
+        out["three_crown_pct"] = int(round(100.0 * c3_wins / wins))
+    if n_fp > 0:
+        out["first_play_s"] = round(sum_fp_s / n_fp, 1)
+    if sum_dur_m > 0 and sum_cp > 0:
+        out["cards_per_min"] = round(sum_cp / sum_dur_m, 1)
+    if tot_cards_act > 0:
+        out["bridge_pct"] = int(round(100.0 * bridge_cards / tot_cards_act))
+    if e1x_min > 0 and tot_cards_act > 0:
+        out["early_cards_1x"] = round(e1x_cards / e1x_min, 1)
+    if sum_ts_n > 0:
+        out["forward_pct"] = int(round(100.0 * (sum_ts_n - sum_own) / sum_ts_n))
+        out["left_lane_pct"] = int(round(100.0 * sum_left / sum_ts_n))
+    return out
 
 
 def _parse_bot_spec(item: str) -> tuple[str, str]:
@@ -860,6 +1010,48 @@ class CompareResult:
         )
 
 
+DECK_POOL_CHOICES = ("auto", "full", "top10", "top15")
+
+
+def _resolve_cand_deck_pool(
+    deck_pool: str,
+    n_games: int,
+    snapshot: dict[str, Any],
+    deck_slugs: list[str],
+    deck_probs: np.ndarray,
+) -> tuple[str, list[str], str]:
+    """Resolve candidate deck pool mode, selected deck slugs, and human-readable label.
+
+    ``auto`` scales the representative subset size with budget:
+      - <= 100 games (e.g. ``--budget fast`` 60g): 10 representative decks
+      - <= 300 games (e.g. ``--budget standard`` 180g): 15 representative decks
+      - > 300 games (e.g. ``--budget thorough`` 600g): full meta pool
+    """
+    mode = str(deck_pool or "auto").strip().lower()
+    if mode not in DECK_POOL_CHOICES:
+        raise ValueError(f"unknown deck_pool {deck_pool!r}; choose from {list(DECK_POOL_CHOICES)}")
+    total = len(deck_slugs)
+    if mode == "full" or total <= 10:
+        return "full", list(deck_slugs), f"{total} meta decks (full)"
+    if mode == "top10":
+        k = min(10, total)
+    elif mode == "top15":
+        k = min(15, total)
+    else:  # auto
+        if n_games <= 100:
+            k = min(10, total)
+        elif n_games <= 300:
+            k = min(15, total)
+        else:
+            return "full", list(deck_slugs), f"{total} meta decks (full)"
+    if k >= total:
+        return "full", list(deck_slugs), f"{total} meta decks (full)"
+    subset = LF.select_representative_decks(snapshot, deck_slugs, deck_probs, k)
+    gpd = n_games // max(len(subset), 1)
+    lbl = f"{len(subset)} / {total} representative meta decks (~{gpd}g/deck)" if gpd >= 2 else f"{len(subset)} / {total} representative meta decks"
+    return f"rep{len(subset)}", subset, lbl
+
+
 class Evaluator:
     """Reusable local evaluator caching reference opponents, decks, and a fixed seed schedule."""
 
@@ -869,6 +1061,7 @@ class Evaluator:
         deck: Deck | str | Path | dict[str, Any] | None = None,
         opponent_deck: Deck | str | Path | dict[str, Any] | None = None,
         opponents: str | list[str] | dict[str, Any] = "auto",
+        deck_pool: str = "auto",
         budget: str = "standard",
         games: int | None = None,
         seed: int = 42,
@@ -882,6 +1075,7 @@ class Evaluator:
         cache_dir: Path | None = None,
         offline: bool = False,
         allow_mismatch: bool = False,
+        include_no_contest: bool = False,
         hang_watchdog_s: float = R.HANG_WATCHDOG_S,
         jvm_args=(),
     ) -> None:
@@ -894,6 +1088,10 @@ class Evaluator:
         self.cache_dir = cache_dir
         self.offline = bool(offline)
         self.allow_mismatch = bool(allow_mismatch)
+        self.include_no_contest = bool(include_no_contest)
+        self.deck_pool_requested = str(deck_pool or "auto").strip().lower()
+        if self.deck_pool_requested not in DECK_POOL_CHOICES:
+            raise ValueError(f"unknown deck_pool {deck_pool!r}; choose from {list(DECK_POOL_CHOICES)}")
         self.hang_watchdog_s = float(hang_watchdog_s)
         self.jvm_args = tuple(jvm_args)
 
@@ -937,6 +1135,17 @@ class Evaluator:
             self.user_deck = Deck.parse(deck, tables=self.tables, pool_decks=self.resolved.decks)
             self.matched_pool_slug = self._deck_canon_to_slug.get(self.user_deck.canonical_key())
             self.pool["__user_deck__"] = self.user_deck.to_pool_entry("__user_deck__")
+            self.deck_pool_resolved = "specialist"
+            self.cand_deck_subset = ["__user_deck__"]
+            self.deck_pool_label = self.user_deck.name
+        else:
+            self.deck_pool_resolved, self.cand_deck_subset, self.deck_pool_label = _resolve_cand_deck_pool(
+                self.deck_pool_requested,
+                self.n_games,
+                self.snapshot,
+                self.deck_slugs,
+                self.deck_probs,
+            )
 
         self.opponent_deck: Deck | None = None
         if opponent_deck is not None:
@@ -946,8 +1155,15 @@ class Evaluator:
         # Resolve and cache opponent roster entries once (with graceful fallback on withdrawn/404 models)
         self.opponent_warnings: list[str] = []
         self.custom_opponent_ids: set[str] = set()
+        self.opponent_locked_decks: dict[str, str] = {}
         self.opponent_entries: list[dict[str, Any]] = self._init_opponents(opponents)
         self.opponent_ids: list[str] = [e["id"] for e in self.opponent_entries]
+        for r in self.resolved.reference_opponents:
+            rid = str(r.get("id") or "")
+            if rid in self.opponent_ids and r.get("locked_deck"):
+                ld = str(r["locked_deck"])
+                if ld in self.pool:
+                    self.opponent_locked_decks[rid] = ld
         self._schedule_specs: list[GameSpec] = self._build_schedule() if self.opponent_ids else []
 
     def _init_opponents(self, opponents: str | list[str] | dict[str, Any]) -> list[dict[str, Any]]:
@@ -1103,16 +1319,46 @@ class Evaluator:
         rng = np.random.default_rng(self.seed)
         specs: list[GameSpec] = []
         n_opp = len(self.opponent_ids)
+
+        # Build candidate deck assignment per pair
+        cand_decks_plan: list[str] = []
+        if self.user_deck is not None:
+            cand_decks_plan = ["__user_deck__"] * n_pairs
+        elif self.deck_pool_resolved != "full" and self.cand_deck_subset:
+            k_sub = len(self.cand_deck_subset)
+            # Round-robin across (deck, opponent) so every cell gets balanced paired games
+            cand_decks_plan = [self.cand_deck_subset[(p_idx // n_opp) % k_sub] for p_idx in range(n_pairs)]
+        elif n_pairs >= len(self.deck_slugs):
+            # Full pool with enough pairs: stratified largest-remainder proportional to meta weights
+            exact = n_pairs * self.deck_probs
+            counts = np.floor(exact).astype(int)
+            # Guarantee every deck appears at least once when n_pairs >= D
+            counts = np.maximum(counts, 1)
+            while int(counts.sum()) > n_pairs:
+                # Trim from highest-count deck with smallest fractional excess
+                cands_trim = [i for i in range(len(counts)) if counts[i] > 1]
+                j = min(cands_trim, key=lambda i: (exact[i] - counts[i], -counts[i]))
+                counts[j] -= 1
+            rem = n_pairs - int(counts.sum())
+            if rem > 0:
+                order = np.lexsort((-self.deck_probs, -(exact - counts)))
+                for i in order[:rem]:
+                    counts[i] += 1
+            cand_decks_plan = [self.deck_slugs[i] for i in range(len(counts)) for _ in range(int(counts[i]))]
+            rng.shuffle(cand_decks_plan)
+        else:
+            cand_decks_plan = [str(rng.choice(self.deck_slugs, p=self.deck_probs)) for _ in range(n_pairs)]
+
+        locked_map = getattr(self, "opponent_locked_decks", None) or {}
         for p_idx in range(n_pairs):
             opp_id = self.opponent_ids[p_idx % n_opp]
             if self.opponent_deck is not None:
                 opp_deck = "__opp_deck__"
+            elif opp_id in locked_map:
+                opp_deck = locked_map[opp_id]
             else:
                 opp_deck = str(rng.choice(self.deck_slugs, p=self.deck_probs))
-            if self.user_deck is not None:
-                cand_deck = "__user_deck__"
-            else:
-                cand_deck = str(rng.choice(self.deck_slugs, p=self.deck_probs))
+            cand_deck = cand_decks_plan[p_idx]
             seed_bytes = hashlib.sha256(f"tb-local:{self.seed}:{p_idx}:{opp_id}:{cand_deck}:{opp_deck}".encode()).digest()
             bseed = int.from_bytes(seed_bytes[:8], "big") & 0x7FFFFFFF
             m_id = f"p{p_idx:04d}_{opp_id}"
@@ -1176,11 +1422,15 @@ class Evaluator:
         if self.user_deck is not None:
             fit = LF.fit_specialist_local(
                 records, "__cand__", self.snapshot, matched_pool_slug=self.matched_pool_slug,
+                include_no_contest=self.include_no_contest,
             )
             mode_detail = self.user_deck.name
         else:
-            fit = LF.fit_generalist_local(records, "__cand__", self.snapshot)
-            mode_detail = f"{len(self.deck_slugs)} meta decks"
+            fit = LF.fit_generalist_local(
+                records, "__cand__", self.snapshot,
+                include_no_contest=self.include_no_contest,
+            )
+            mode_detail = self.deck_pool_label
 
         if self.opponent_deck is not None:
             mode_detail = f"{mode_detail} vs opponent: {self.opponent_deck.name}"
@@ -1193,13 +1443,21 @@ class Evaluator:
             fit["elo_ci95"] = None
 
         ref_elos = {
-            r["id"]: {"elo": r.get("snapshot_elo"), "elo_se": r.get("snapshot_elo_se")}
+            r["id"]: {
+                "elo": r.get("snapshot_elo"),
+                "elo_se": r.get("snapshot_elo_se"),
+                **({"specialist_only": True} if r.get("specialist_only") else {}),
+                **({"locked_deck": str(r["locked_deck"])} if r.get("locked_deck") else {}),
+            }
             for r in self.resolved.reference_opponents
             if r["id"] in self.opponent_ids
         }
         # Estimate anchored Elo ± CI for any custom/local opponents played alongside official refs
         if self.custom_opponent_ids and not self.resolved.version_mismatch_warning:
-            mfit = LF.fit_multi_local(records, ["__cand__", *sorted(self.custom_opponent_ids)], self.snapshot)
+            mfit = LF.fit_multi_local(
+                records, ["__cand__", *sorted(self.custom_opponent_ids)], self.snapshot,
+                include_no_contest=self.include_no_contest,
+            )
             for cid in sorted(self.custom_opponent_ids):
                 cb = (mfit.get("bots") or {}).get(cid)
                 if cb and cb.get("elo") is not None:
@@ -1214,7 +1472,8 @@ class Evaluator:
 
         deck_weights_map = {slug: round(float(p), 5) for slug, p in zip(self.deck_slugs, self.deck_probs)}
         ref_h2h_pct = _snapshot_ref_h2h_pct(self.snapshot, self.opponent_ids)
-        compact_outcomes = LF._extract_cand_games(records, "__cand__")
+        compact_outcomes = LF._extract_cand_games(records, "__cand__", include_no_contest=self.include_no_contest)
+        play_style = _compute_play_style(records, "__cand__", include_no_contest=self.include_no_contest)
         cand_meta = (run_out.get("bots") or {}).get("__cand__") or {}
         uses_lookahead = bool(cand_meta.get("needs_oracle", False))
         runtime["needs_oracle"] = uses_lookahead
@@ -1245,10 +1504,14 @@ class Evaluator:
             "reference_elos": ref_elos,
             "ref_h2h_pct": ref_h2h_pct,
             "deck_weights": deck_weights_map,
+            "deck_pool": self.deck_pool_resolved,
+            "deck_pool_requested": self.deck_pool_requested,
+            "candidate_decks": list(self.cand_deck_subset) if self.user_deck is None else None,
             "mode_detail": mode_detail,
             "deck": self.user_deck.to_crforge_json() if self.user_deck is not None else None,
             "opponent_deck": self.opponent_deck.to_crforge_json() if self.opponent_deck is not None else None,
             "runtime": runtime,
+            "play_style": play_style,
             "diagnostics": diag,
             "outcomes": compact_outcomes,
             **fit,
@@ -1333,11 +1596,20 @@ class Evaluator:
         opp_id_set = set(self.opponent_ids)
         rng = np.random.default_rng(self.seed)
         specs: list[GameSpec] = []
+        use_rep_subset = (self.user_deck is None and self.deck_pool_resolved != "full" and bool(self.cand_deck_subset))
+        k_sub = len(self.cand_deck_subset) if use_rep_subset else 0
         for m_idx, (a_id, b_id) in enumerate(matchup_pairs):
             for p_idx in range(pairs_per_matchup):
-                d_a = "__user_deck__" if self.user_deck is not None else str(rng.choice(self.deck_slugs, p=self.deck_probs))
+                if self.user_deck is not None:
+                    d_a = "__user_deck__"
+                elif use_rep_subset:
+                    d_a = self.cand_deck_subset[p_idx % k_sub]
+                else:
+                    d_a = str(rng.choice(self.deck_slugs, p=self.deck_probs))
                 if self.opponent_deck is not None and b_id in opp_id_set:
                     d_b = "__opp_deck__"
+                elif b_id in (getattr(self, "opponent_locked_decks", None) or {}):
+                    d_b = self.opponent_locked_decks[b_id]
                 else:
                     d_b = str(rng.choice(self.deck_slugs, p=self.deck_probs))
                 sb = hashlib.sha256(f"tb-multi:{self.seed}:{m_idx}:{p_idx}:{a_id}:{b_id}:{d_a}:{d_b}".encode()).digest()
@@ -1393,10 +1665,15 @@ class Evaluator:
             records = run_out["records"]
 
         all_local = list(dict.fromkeys([*local_ids, *sorted(self.custom_opponent_ids)]))
-        mfit = LF.fit_multi_local(records, all_local, self.snapshot)
+        mfit = LF.fit_multi_local(records, all_local, self.snapshot, include_no_contest=self.include_no_contest)
 
         ref_elos = {
-            r["id"]: {"elo": r.get("snapshot_elo"), "elo_se": r.get("snapshot_elo_se")}
+            r["id"]: {
+                "elo": r.get("snapshot_elo"),
+                "elo_se": r.get("snapshot_elo_se"),
+                **({"specialist_only": True} if r.get("specialist_only") else {}),
+                **({"locked_deck": str(r["locked_deck"])} if r.get("locked_deck") else {}),
+            }
             for r in self.resolved.reference_opponents
             if r["id"] in self.opponent_ids
         }
@@ -1413,7 +1690,7 @@ class Evaluator:
         }
 
         mode_str = "specialist" if self.user_deck is not None else "generalist"
-        mode_detail = self.user_deck.name if self.user_deck is not None else f"{len(self.deck_slugs)} meta decks"
+        mode_detail = self.user_deck.name if self.user_deck is not None else self.deck_pool_label
         if self.opponent_deck is not None:
             mode_detail = f"{mode_detail} vs opponent: {self.opponent_deck.name}"
         summary_data: dict[str, Any] = {
@@ -1421,6 +1698,9 @@ class Evaluator:
             "unofficial_elo_estimate": True,
             "mode": mode_str,
             "mode_detail": mode_detail,
+            "deck_pool": self.deck_pool_resolved,
+            "deck_pool_requested": self.deck_pool_requested,
+            "candidate_decks": list(self.cand_deck_subset) if self.user_deck is None else None,
             "opponent_deck": self.opponent_deck.to_crforge_json() if self.opponent_deck is not None else None,
             "snapshot_id": self.resolved.snapshot_id,
             "snapshot_source": self.resolved.source,
@@ -1500,6 +1780,7 @@ def test(
     tables: str | Path | None = None,
     offline: bool = False,
     allow_mismatch: bool = True,
+    include_no_contest: bool = False,
     hang_watchdog_s: float = R.HANG_WATCHDOG_S,
     jvm_args=(),
     name: str | None = None,
@@ -1580,6 +1861,7 @@ def head_to_head(
     envs: int = 8,
     offline: bool = False,
     allow_mismatch: bool = True,
+    include_no_contest: bool = False,
     hang_watchdog_s: float = R.HANG_WATCHDOG_S,
     jvm_args=(),
     level: int | None = None,
@@ -1635,7 +1917,10 @@ def head_to_head(
     recs = res["records"]
     rt = _aggregate_runtime_stats(recs, "__cand__")
     checks_ok = rt["bot_errors"] == 0 and rt["hangs"] == 0 and rt["illegal_actions"] == 0
-    stats = LF.head_to_head_stats(recs, "__cand__", "__base__", min_delta_elo=min_delta_elo, alpha=alpha)
+    stats = LF.head_to_head_stats(
+        recs, "__cand__", "__base__",
+        min_delta_elo=min_delta_elo, alpha=alpha, include_no_contest=include_no_contest,
+    )
     cand_label = candidate if isinstance(candidate, str) else getattr(candidate, "__name__", type(candidate).__name__)
     diag = build_diagnostic_analytics(
         recs,
@@ -1697,6 +1982,8 @@ def list_opponents(
             "license": r.get("license"),
             "default": bool(r.get("default", False)),
             "status": str(r.get("status") or "active"),
+            "specialist_only": bool(r.get("specialist_only", False)),
+            "locked_deck": r.get("locked_deck"),
             "cached": REF.is_reference_cached(r, cache_dir=cache_dir, weights_dir=weights_dir),
             "runnable": runnable,
             "unavailable_reason": reason,

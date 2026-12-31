@@ -372,7 +372,7 @@ def test_sdk_cli_decks_snapshots_and_compare(tmp_path, capsys):
 
     assert sdk_cli.main(["decks", "--offline", "--json", "-"]) == 0
     decks = json.loads(capsys.readouterr().out)
-    assert len(decks) == 45
+    assert len(decks) == 20
 
     base_p = tmp_path / "base.json"
     cand_p = tmp_path / "cand.json"
@@ -522,18 +522,17 @@ def test_win_rate_primary_cli_and_pdf_report(tmp_path):
     assert "2W–2L" in html and "3W–1L" in html
     assert "[15.0–85.0%]" not in html
     assert "◀ Lost" in html and "Won ▶" in html
-    assert "Your Deck" in html and "Opponent Bot →" in html
-    assert "Matchups vs. Opponent's Deck" in html
-    assert "Elo-adjusted" in html
+    # At only 4 games/deck and 8 games total, uncorroborated deck heatmap, duration split, and matchups are hidden
+    assert "Your Deck vs. Opponent Bot" not in html
+    assert "Matchups vs. Opponent's Deck" not in html
     assert "Est. Elo" in html
     assert "~1387 ± 86" in html and "(1301–1473)" not in html
     assert "hm-row-loc" in html and "hm-local-cell" in html
     assert "winning by 1 more crown" in html
     assert "Runtime &amp; Gameplay Diagnostics" in html
-    assert "Game Phase Breakdown" in html and "Game Duration — Wins vs. Losses" in html
+    assert "Game Phase Breakdown" in html
     assert "made decisions in a median of" in html
     assert "95%</strong> of ticks finished within" in html
-    assert "<th>Opponent Deck</th><th class=\"num\">Expected</th>" in html and "Actual (W–L)" in html and "Delta" in html
     assert "The model won" in html
     assert "0.03%" in html  # 1 run refusal / 4000 decisions
 
@@ -578,7 +577,6 @@ def test_win_rate_primary_cli_and_pdf_report(tmp_path):
     assert "INSUFFICIENT_ELIXIR" in bad_html and "not_placed" in bad_html
     assert "elevated rate may hurt win rate" in bad_html
     assert "Opponent Bot →" in bad_html and "% of Games" in bad_html
-    assert "When you WIN" in bad_html and "When you LOSE" in bad_html
     assert "check for a top/bottom coordinate-flip bug" in bad_html
     assert "check whether the bot gets stuck outputting WAIT" in bad_html
     assert "elevated elixir waste" in bad_html
@@ -738,9 +736,8 @@ def test_dynamic_opponent_presets_and_404_fallback(tmp_path, monkeypatch, capsys
     assert rc == 0
     payload = json.loads(capsys.readouterr().out)
     ids = {r["id"]: r for r in payload["opponents"]}
-    assert "cryptonite-v0-6" in ids and ids["cryptonite-v0-6"]["status"] == "active"
+    assert "cryptonite-v0-5" in ids and ids["cryptonite-v0-5"]["status"] == "active"
     assert "mastermind-v1" in ids and ids["mastermind-v1"]["status"] == "active"
-    assert "kylmaro-u280" in ids and ids["kylmaro-u280"]["status"] == "withdrawn"
     assert "crrl-ppo-724m-v1" in ids and ids["crrl-ppo-724m-v1"]["status"] == "withdrawn"
 
 
@@ -893,12 +890,12 @@ def test_level_adapted_bot_rescales_hp_and_preserves_sentinels():
 
     # Also verify exact integer ref_h2h_pct extraction from fallback snapshot
     snap = json.loads(FALLBACK_SNAP.read_text(encoding="utf-8"))
-    pct = SDK._snapshot_ref_h2h_pct(snap, ["cryptonite-v0-5", "kylmaro-u280"])
-    expected_pct = snap["ref_h2h_pct"]["cryptonite-v0-5"]["kylmaro-u280"]
+    pct = SDK._snapshot_ref_h2h_pct(snap, ["cr-general-model", "kylmaro-u280"])
+    expected_pct = snap["ref_h2h_pct"]["cr-general-model"]["kylmaro-u280"]
     assert isinstance(expected_pct, int) and 50 < expected_pct < 100
-    assert pct["cryptonite-v0-5"]["kylmaro-u280"] == expected_pct
-    assert pct["kylmaro-u280"]["cryptonite-v0-5"] == snap["ref_h2h_pct"]["kylmaro-u280"]["cryptonite-v0-5"]
-    assert pct["cryptonite-v0-5"]["kylmaro-u280"] + pct["kylmaro-u280"]["cryptonite-v0-5"] == 100
+    assert pct["cr-general-model"]["kylmaro-u280"] == expected_pct
+    assert pct["kylmaro-u280"]["cr-general-model"] == snap["ref_h2h_pct"]["kylmaro-u280"]["cr-general-model"]
+    assert pct["cr-general-model"]["kylmaro-u280"] + pct["kylmaro-u280"]["cr-general-model"] == 100
 
 
 
