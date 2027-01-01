@@ -29,7 +29,7 @@ from .bots import Bot, Game, PerSeatBot, SingleGameBot, from_fn
 from .deck import Deck, load_deck
 from .diagnostics import TestResult, build_diagnostic_analytics, format_diagnostic_report
 from .lookahead import Projection, ProjectionBatch, PublicLookahead, PublicState
-from .references import SnapshotVersionMismatchError, resolve_snapshot
+from .references import SnapshotVersionMismatchError, UnsupportedSnapshotSchemaError, resolve_snapshot
 from .sdk import (
     CompareResult,
     EvalResult,
@@ -93,4 +93,5 @@ __all__ = [
     "list_snapshots",
     "resolve_snapshot",
     "SnapshotVersionMismatchError",
+    "UnsupportedSnapshotSchemaError",
 ]

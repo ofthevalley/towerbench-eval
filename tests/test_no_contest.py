@@ -35,8 +35,8 @@ def _sample_records() -> list[dict]:
 
 
 def test_default_tau_matches_prod():
-    sig = inspect.signature(LF.fit_generalist_local)
-    assert sig.parameters["tau"].default == 0.45
+    assert LF.DEFAULT_TAU == 0.45
+    assert LF._snapshot_fit_policy({"fit_policy": {"tau": 0.6}})["tau"] == 0.6
 
 
 def test_no_contest_detection_and_override():

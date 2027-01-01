@@ -26,6 +26,7 @@ import numpy as np
 
 ELO_SCALE = 400.0 / np.log(10.0)
 Z95 = 1.959963984540054
+DEFAULT_TAU = 0.45
 NO_CONTEST_OPEN_TICK = 3600  # 180 s (end of regulation); mutual stall if neither side plays before this
 
 
@@ -144,13 +145,14 @@ def _extract_cand_games(
     candidate_id: str,
     *,
     include_no_contest: bool = False,
+    open_tick: int = NO_CONTEST_OPEN_TICK,
 ) -> list[dict[str, Any]]:
     """Normalize clean completed games from the candidate's perspective."""
     out: list[dict[str, Any]] = []
     for rec in records:
         if rec.get("fault") is not None or rec.get("truncated"):
             continue
-        no_contest = is_no_contest_record(rec)
+        no_contest = is_no_contest_record(rec, open_tick=open_tick)
         if no_contest and not include_no_contest:
             continue
         score0 = rec.get("score_seat0")
@@ -424,20 +426,31 @@ def _resolve_meta_weights(
     return w / max(float(np.sum(w)), 1e-12)
 
 
+def _snapshot_fit_policy(snapshot: dict[str, Any] | None) -> dict[str, Any]:
+    """Read optional self-describing ``fit_policy`` from a snapshot (fallback to local defaults)."""
+    fp = snapshot.get("fit_policy") if isinstance(snapshot, dict) else None
+    return dict(fp) if isinstance(fp, dict) else {}
+
+
 def fit_generalist_local(
     records: list[dict[str, Any]],
     candidate_id: str,
     snapshot: dict[str, Any],
     *,
-    sa: float = 3.0,
-    tau: float = 0.45,
-    sv: float = 0.3,
+    sa: float | None = None,
+    tau: float | None = None,
+    sv: float | None = None,
     iters: int = 40,
     include_no_contest: bool = False,
 ) -> dict[str, Any]:
     """Fixed-reference Generalist calibration against a TowerBench snapshot."""
-    nc_summary = summarize_no_contest(records, candidate_id, include_no_contest=include_no_contest)
-    games = _extract_cand_games(records, candidate_id, include_no_contest=include_no_contest)
+    policy = _snapshot_fit_policy(snapshot)
+    sa = float(policy.get("sa", 3.0)) if sa is None else float(sa)
+    tau = float(policy.get("tau", 0.45)) if tau is None else float(tau)
+    sv = float(policy.get("sv", 0.3)) if sv is None else float(sv)
+    open_tick = int(policy.get("no_contest_open_tick", NO_CONTEST_OPEN_TICK))
+    nc_summary = summarize_no_contest(records, candidate_id, include_no_contest=include_no_contest, open_tick=open_tick)
+    games = _extract_cand_games(records, candidate_id, include_no_contest=include_no_contest, open_tick=open_tick)
     post = snapshot["posterior"]
     deck_order: list[str] = list(post["deck_order"])
     D = len(deck_order)

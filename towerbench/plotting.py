@@ -150,6 +150,31 @@ def _snap_meta_date_label(snap_id: str) -> str:
     return f"{m.group(1)}/{m.group(2)}/{m.group(3)}"
 
 
+def _render_snapshot_hero_meta(summary: dict[str, Any], snap_id: str) -> str:
+    """Render Snapshot hero item with optional staleness/pinned badge and Meta pool day."""
+    sf = summary.get("snapshot_freshness") or {}
+    badge = ""
+    if sf.get("stale"):
+        if sf.get("source") == "bundled":
+            lbl = "offline fallback"
+        elif sf.get("age_days") is not None:
+            lbl = f"{int(sf['age_days'])}d old"
+        else:
+            lbl = "cached"
+        badge = f' <span class="snap-pill snap-pill-stale">{_esc(lbl)}</span>'
+    elif sf.get("pinned") or summary.get("snapshot_pinned"):
+        age = sf.get("age_days")
+        lbl = f"pinned · {int(age)}d old" if (age is not None and int(age) >= 14) else "pinned"
+        badge = f' <span class="snap-pill snap-pill-pinned">{_esc(lbl)}</span>'
+
+    parts = [f'<span>Snapshot: <strong class="mono">{_esc(snap_id)}</strong>{badge}</span>']
+    mp_day = str(sf.get("meta_pool_day") or "").strip()
+    pub_day = str(sf.get("published_date") or "").strip()
+    if mp_day and mp_day != pub_day:
+        parts.append(f'<span>Meta pool: <strong class="mono">{_esc(mp_day)}</strong></span>')
+    return "\n          ".join(parts)
+
+
 def pdf_filename_for(summary: dict[str, Any]) -> str:
     """Short, self-identifying PDF filename (e.g. ``tb_cryptonite-r480_1200g_1225.pdf``)."""
     snap_id = str(summary.get("snapshot_id") or "")
@@ -1587,6 +1612,9 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
   .hero h1 {{ font-size: 22px; font-weight: 800; color: #ffffff; letter-spacing: -0.02em; overflow-wrap: anywhere; word-break: break-word; }}
   .hero-meta {{ font-size: 12px; color: #d5e2ff; display: flex; gap: 14px; flex-wrap: wrap; margin-top: 4px; }}
   .hero-meta strong {{ color: #ffffff; }}
+  .snap-pill {{ display: inline-block; font-size: 9.5px; font-weight: 700; letter-spacing: 0.03em; padding: 1px 6px; border-radius: 999px; margin-left: 4px; vertical-align: 1px; }}
+  .snap-pill-stale {{ background: rgba(251, 191, 36, 0.22); color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.5); }}
+  .snap-pill-pinned {{ background: rgba(255, 255, 255, 0.14); color: #e2e8f0; border: 1px solid rgba(255, 255, 255, 0.28); }}
   .hero-mode-card {{
     background: rgba(255, 255, 255, 0.78);
     border: 1px solid #e7d192;
@@ -1936,7 +1964,7 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
           <span>Level: <strong>{card_level}</strong> (cards &amp; towers)</span>
           <span>Games: <strong>{total_games}</strong> paired</span>
           {f'<span>Decks: <strong>{_esc(mode_detail)}</strong></span>' if mode_detail else ''}
-          <span>Snapshot: <strong class="mono">{_esc(snap_id)}</strong></span>
+          {_render_snapshot_hero_meta(summary, snap_id)}
           {f'<span>Lookahead: <strong>PublicLookahead</strong></span>' if uses_lookahead else ''}
           {f'<span>Seed: <strong class="mono">{_esc(seed)}</strong></span>' if seed is not None else ''}
           <span>Health: <strong style="color:{'#fde68a' if (clean_ok and int((summary.get('no_contest') or {}).get('count') or 0) > 0) else ('#a7f3d0' if clean_ok else '#fecaca')}">{(f"{int((summary.get('no_contest') or {}).get('count') or 0)} no-contest" if (clean_ok and int((summary.get('no_contest') or {}).get('count') or 0) > 0) else ('Clean' if clean_ok else (f'{hangs} hang' + ('s' if hangs != 1 else '') if hangs > 0 and illegal == 0 and errors == 0 and faults == 0 else 'Issues')))}</strong></span>
@@ -2535,6 +2563,9 @@ def build_multibot_report_html(summary: dict[str, Any], out_dir: str | Path) -> 
   .hero h1 {{ font-size: 21px; font-weight: 800; color: #ffffff; letter-spacing: -0.02em; }}
   .hero-meta {{ font-size: 11.5px; color: #d5e2ff; display: flex; gap: 14px; flex-wrap: wrap; margin-top: 4px; }}
   .hero-meta strong {{ color: #ffffff; }}
+  .snap-pill {{ display: inline-block; font-size: 9.5px; font-weight: 700; letter-spacing: 0.03em; padding: 1px 6px; border-radius: 999px; margin-left: 4px; vertical-align: 1px; }}
+  .snap-pill-stale {{ background: rgba(251, 191, 36, 0.22); color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.5); }}
+  .snap-pill-pinned {{ background: rgba(255, 255, 255, 0.14); color: #e2e8f0; border: 1px solid rgba(255, 255, 255, 0.28); }}
   .wrap {{ max-width: 1080px; margin: 14px auto 20px; padding: 0 20px; display: flex; flex-direction: column; gap: 12px; }}
   .kpi-grid {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }}
   .kpi {{ background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 11px 14px; }}
@@ -2649,7 +2680,7 @@ def build_multibot_report_html(summary: dict[str, Any], out_dir: str | Path) -> 
         <span>Format: <strong>{_esc(rr_lbl)}</strong></span>
         <span>Level: <strong>{card_level}</strong></span>
         <span>Games: <strong>{total_games}</strong> paired</span>
-        <span>Snapshot: <strong class="mono">{_esc(snap_id)}</strong></span>
+        {_render_snapshot_hero_meta(summary, snap_id)}
         {f'<span>Seed: <strong class="mono">{_esc(seed)}</strong></span>' if seed is not None else ''}
       </div>
     </div>

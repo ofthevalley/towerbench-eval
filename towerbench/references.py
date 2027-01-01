@@ -17,12 +17,14 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import tarfile
 import tempfile
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -33,9 +35,53 @@ DEFAULT_SNAPSHOT_BASE_URLS = (
 
 FALLBACK_MANIFEST_PATH = Path(__file__).resolve().parent / "data" / "fallback_references.json"
 
+SUPPORTED_SCHEMA_VERSION = 1
+
 
 class SnapshotVersionMismatchError(RuntimeError):
     """Raised when the local ``crforge`` game-data version does not match the requested snapshot."""
+
+
+class UnsupportedSnapshotSchemaError(RuntimeError):
+    """Raised when a fetched snapshot or index requires a newer ``towerbench`` client."""
+
+
+def _client_version() -> str:
+    try:
+        from . import __version__
+        return str(__version__)
+    except Exception:
+        return "0.0.0"
+
+
+def check_schema_compat(
+    doc: dict[str, Any],
+    *,
+    label: str = "Snapshot",
+    client_version: str | None = None,
+) -> None:
+    """Verify ``schema_version`` and optional ``min_client_version`` are supported by this client."""
+    sv = doc.get("schema_version")
+    if sv is not None:
+        try:
+            sv_int = int(sv)
+        except (TypeError, ValueError):
+            sv_int = SUPPORTED_SCHEMA_VERSION
+        if sv_int > SUPPORTED_SCHEMA_VERSION:
+            cur = client_version or _client_version()
+            raise UnsupportedSnapshotSchemaError(
+                f"{label} uses schema_version={sv_int}, but this towerbench installation ({cur}) "
+                f"supports up to schema_version={SUPPORTED_SCHEMA_VERSION}. "
+                f"Please upgrade with: pip install -U towerbench"
+            )
+    min_cli = doc.get("min_client_version")
+    if min_cli:
+        cur = client_version or _client_version()
+        if _ver_key(cur) < _ver_key(str(min_cli)):
+            raise UnsupportedSnapshotSchemaError(
+                f"{label} requires towerbench>={min_cli} (installed: {cur}). "
+                f"Please upgrade with: pip install -U towerbench"
+            )
 
 
 def _ver_key(ver: str) -> tuple[int, ...]:
@@ -187,6 +233,7 @@ def load_index(*, base_urls: tuple[str, ...] = DEFAULT_SNAPSHOT_BASE_URLS,
         "index.json", base_urls=base_urls, cache_dir=cdir, offline=offline, timeout_s=timeout_s,
     )
     if payload is not None:
+        check_schema_compat(payload, label="Snapshot index (snapshots/index.json)")
         return payload, src
     fb = _load_bundled_fallback()
     ver = str(fb["game_data"])
@@ -241,6 +288,111 @@ class ResolvedSnapshot:
         raise KeyError(f"reference opponent {ref_id!r} not found in snapshot {self.snapshot_id}")
 
 
+_ISO_DATE_RE = re.compile(r"^(20\d{2})-(\d{2})-(\d{2})")
+_SNAP_DATE_RE = re.compile(r"(20\d{2})(\d{2})(\d{2})$")
+
+
+def snapshot_published_date(data: dict[str, Any]) -> date | None:
+    """Extract the UTC calendar date when a snapshot was published."""
+    pub = str(data.get("published_at") or "").strip()
+    m = _ISO_DATE_RE.match(pub)
+    if m:
+        try:
+            return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            pass
+    sid = str(data.get("snapshot_id") or "").strip()
+    m2 = _SNAP_DATE_RE.search(sid)
+    if m2:
+        try:
+            return date(int(m2.group(1)), int(m2.group(2)), int(m2.group(3)))
+        except ValueError:
+            pass
+    return None
+
+
+def snapshot_age_days(data: dict[str, Any], *, now: datetime | date | None = None) -> int | None:
+    """Return non-negative age in UTC calendar days since ``data`` was published."""
+    pub = snapshot_published_date(data)
+    if pub is None:
+        return None
+    if now is None:
+        today = datetime.now(timezone.utc).date()
+    elif isinstance(now, datetime):
+        today = now.astimezone(timezone.utc).date() if now.tzinfo is not None else now.date()
+    else:
+        today = now
+    return max(0, (today - pub).days)
+
+
+def snapshot_freshness_notice(
+    resolved: ResolvedSnapshot,
+    *,
+    requested: str = "auto",
+    stale_days: int = 3,
+    pinned_remind_days: int = 14,
+    now: datetime | date | None = None,
+) -> dict[str, Any]:
+    """Compute structured snapshot lifecycle metadata and any user-facing staleness notice."""
+    req = str(requested or "auto").strip()
+    pinned = req not in ("", "auto", "latest", "offline") and req != str(resolved.game_data)
+    pub = snapshot_published_date(resolved.data)
+    published_date = pub.isoformat() if pub is not None else None
+    age_days = snapshot_age_days(resolved.data, now=now)
+
+    raw_mp = str(resolved.data.get("meta_pool_day") or "").strip()
+    if not raw_mp:
+        mp_upd = str(resolved.data.get("meta_pool_updated_at") or "").strip()
+        m_mp = _ISO_DATE_RE.match(mp_upd)
+        if m_mp:
+            raw_mp = f"{m_mp.group(1)}-{m_mp.group(2)}-{m_mp.group(3)}"
+    meta_pool_day = raw_mp or None
+
+    stale = False
+    notice: str | None = None
+    sid = resolved.snapshot_id
+    age_suffix = f" ({age_days} days old)" if age_days is not None else ""
+
+    if resolved.source == "bundled":
+        stale = True
+        notice = (
+            f"Using bundled offline fallback snapshot {sid}{age_suffix}; "
+            "live TowerBench snapshots could not be reached."
+        )
+    elif resolved.source == "cache" and not pinned:
+        stale = True
+        notice = (
+            f"Using cached snapshot {sid}{age_suffix} "
+            "(live fetch unavailable or --offline)."
+        )
+    elif pinned:
+        if age_days is not None and age_days >= pinned_remind_days:
+            pub_s = f" (published {published_date})" if published_date else ""
+            notice = (
+                f"Pinned snapshot {sid} is {age_days} days old{pub_s}; "
+                "pass --snapshot auto when ready to evaluate on the latest meta."
+            )
+    elif resolved.data.get("status", "active") == "active" and age_days is not None and age_days >= stale_days:
+        stale = True
+        pub_s = f" (published {published_date})" if published_date else ""
+        notice = (
+            f"Snapshot {sid} is {age_days} days old{pub_s}; "
+            "the daily snapshot pipeline may be lagging or cached."
+        )
+
+    return {
+        "snapshot_id": sid,
+        "source": resolved.source,
+        "requested": req,
+        "pinned": pinned,
+        "published_date": published_date,
+        "meta_pool_day": meta_pool_day,
+        "age_days": age_days,
+        "stale": stale,
+        "notice": notice,
+    }
+
+
 def _merge_meta_pool(snap: dict[str, Any], meta_pool: dict[str, Any]) -> dict[str, Any]:
     """Merge compatible meta deck weights from ``meta_pool.json`` into an active snapshot."""
     weights_by_slug = {}
@@ -263,6 +415,9 @@ def _merge_meta_pool(snap: dict[str, Any], meta_pool: dict[str, Any]) -> dict[st
         d["weight"] = weights_by_slug[d["slug"]] / total
     if meta_pool.get("updated_at"):
         merged["meta_pool_updated_at"] = meta_pool["updated_at"]
+    mp_day = meta_pool.get("meta_pool_day") or meta_pool.get("day")
+    if mp_day:
+        merged["meta_pool_day"] = str(mp_day)
     return merged
 
 
@@ -332,12 +487,14 @@ def resolve_snapshot(
                 if compat:
                     raise SnapshotVersionMismatchError(
                         f"Local crforge game_data {local_game_data!r} has a different major version than all "
-                        f"published TowerBench editions (available: {avail}). Run `towerbench snapshots` or pass "
+                        f"published TowerBench editions (available: {avail}). Run `towerbench snapshots` to inspect "
+                        f"supported editions, update crforge tables to match an active edition, or pass "
                         f"`--allow-mismatch` to run uncalibrated."
                     )
                 raise SnapshotVersionMismatchError(
                     f"Local crforge game_data {local_game_data!r} is older than all published TowerBench editions "
-                    f"(available: {avail}). Run `towerbench snapshots` or pass `--allow-mismatch` to run uncalibrated."
+                    f"(available: {avail}). Update your local crforge tables (or pass `--snapshot {local_game_data}` "
+                    f"once published / `--allow-mismatch` to run uncalibrated); run `towerbench snapshots` to list editions."
                 )
         elif active_ver and active_ver in editions:
             target_ver = active_ver
@@ -403,6 +560,7 @@ def _finalize_resolution(
     allow_mismatch: bool,
     tables: str | Path | None = None,
 ) -> ResolvedSnapshot:
+    check_schema_compat(data, label=f"Snapshot {data.get('snapshot_id') or '<unknown>'}")
     snap_ver = str(data.get("game_data", ""))
     sid = data.get("snapshot_id")
     mismatch_reasons: list[str] = []
@@ -422,7 +580,10 @@ def _finalize_resolution(
                 f"game_data ({local_game_data})."
             )
             if not allow_mismatch:
-                raise SnapshotVersionMismatchError(msg + " Pass --allow-mismatch to run uncalibrated.")
+                raise SnapshotVersionMismatchError(
+                    msg + f" Try `--snapshot {local_game_data}` (if published), run `towerbench snapshots`, "
+                    f"update crforge, or pass `--allow-mismatch` to run uncalibrated."
+                )
             mismatch_reasons.append(msg)
         else:
             # Snapshot is NEWER than local crforge -> may contain cards missing from local tables
@@ -431,7 +592,10 @@ def _finalize_resolution(
                 f"game_data ({local_game_data})."
             )
             if not allow_mismatch:
-                raise SnapshotVersionMismatchError(msg + " Pass --allow-mismatch to run uncalibrated.")
+                raise SnapshotVersionMismatchError(
+                    msg + f" Try `--snapshot {local_game_data}` to match your local crforge tables, "
+                    f"update crforge, or pass `--allow-mismatch` to run uncalibrated."
+                )
             mismatch_reasons.append(msg)
 
     if tables is not None:
@@ -444,8 +608,9 @@ def _finalize_resolution(
                 f"({local_game_data or tables}): {preview}{extra}."
             )
             if not allow_mismatch:
+                pin_hint = f" Try `--snapshot {local_game_data}`," if local_game_data else ""
                 raise SnapshotVersionMismatchError(
-                    msg + " Run `towerbench snapshots` to pick a compatible edition or update crforge."
+                    msg + f"{pin_hint} run `towerbench snapshots` to pick a compatible edition, or update crforge."
                 )
             mismatch_reasons.append(msg)
 
@@ -607,8 +772,10 @@ def is_reference_runnable(
     allow_withdrawn: bool = False,
     cache_dir: Path | None = None,
     weights_dir: str | Path | None = None,
+    client_version: str | None = None,
 ) -> tuple[bool, str | None]:
     """Check whether a snapshot reference opponent can run in this local Python environment."""
+    import importlib
     import importlib.util
 
     status = str(ref_spec.get("status") or "active").lower()
@@ -619,15 +786,11 @@ def is_reference_runnable(
     ):
         return False, "withdrawn upstream and not in local cache"
 
-    adapter = str(ref_spec.get("adapter") or "")
-    mod_name = adapter.partition(":")[0]
-    if not mod_name:
-        return False, "missing adapter spec"
-    try:
-        if importlib.util.find_spec(mod_name) is None:
-            return False, f"adapter {mod_name!r} unavailable (upgrade towerbench-eval)"
-    except (ModuleNotFoundError, ValueError):
-        return False, f"adapter {mod_name!r} unavailable (upgrade towerbench-eval)"
+    min_cli = ref_spec.get("min_client_version")
+    if min_cli:
+        cur = client_version or _client_version()
+        if _ver_key(cur) < _ver_key(str(min_cli)):
+            return False, f"requires towerbench>={min_cli} (installed: {cur}); run `pip install -U towerbench`"
 
     runtime = str(ref_spec.get("runtime") or "").lower()
     if runtime == "torch":
@@ -636,6 +799,25 @@ def is_reference_runnable(
     elif runtime == "onnxruntime":
         if importlib.util.find_spec("onnxruntime") is None:
             return False, "`onnxruntime` not installed"
+
+    adapter = str(ref_spec.get("adapter") or "")
+    mod_name, sep, fn_name = adapter.partition(":")
+    if not mod_name:
+        return False, "missing adapter spec"
+    try:
+        if importlib.util.find_spec(mod_name) is None:
+            return False, f"adapter {mod_name!r} unavailable (upgrade towerbench-eval)"
+    except (ModuleNotFoundError, ValueError):
+        return False, f"adapter {mod_name!r} unavailable (upgrade towerbench-eval)"
+
+    if sep and fn_name:
+        try:
+            mod = importlib.import_module(mod_name)
+        except Exception as exc:
+            return False, f"adapter {mod_name!r} failed to import ({type(exc).__name__}: {exc})"
+        if not hasattr(mod, fn_name):
+            return False, f"adapter factory {adapter!r} unavailable (run `pip install -U towerbench`)"
+
     return True, None
 
 

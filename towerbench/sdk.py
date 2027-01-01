@@ -399,6 +399,9 @@ class EvalResult:
         ]
         if d.get("frozen_notice"):
             lines.append(f"  {d['frozen_notice']}")
+        sf = d.get("snapshot_freshness") or {}
+        if sf.get("notice"):
+            lines.append(f"  Note: {sf['notice']}")
         if d.get("version_mismatch_warning"):
             lines.append(f"  WARNING: {d['version_mismatch_warning']}")
         for ow in d.get("opponent_warnings") or ():
@@ -466,6 +469,8 @@ class EvalResult:
             non_sat = [o for o in per_opp if o not in sat]
             hint = f" (try --opponents {','.join(non_sat)} or a larger --budget)" if non_sat else ""
             lines.append(f"\n  Note: {len(sat)}/{len(per_opp)} opponents saturated at 0%/100%{hint}.")
+        if sf and not sf.get("pinned") and d.get("snapshot_id"):
+            lines.append(f"  Tip: Pin this snapshot across training checkpoints with: --snapshot {d['snapshot_id']}")
         if d.get("diagnostics") and (verbose or self.has_adapter_issues):
             lines.append("")
             lines.append(self.format_diagnostic_report())
@@ -514,10 +519,19 @@ class MultiEvalResult:
             f"TowerBench Multi-Bot Eval — snapshot {d['snapshot_id']} ({cal})",
             f"Mode: {d['mode'].capitalize()} ({d['mode_detail']}) | Level {d.get('card_level', R.CARD_LEVEL)} | "
             f"Games: {d.get('total_clean_games', 0)} clean | Bots: {len(ordered)} local",
+        ]
+        if d.get("frozen_notice"):
+            lines.append(f"  {d['frozen_notice']}")
+        sf = d.get("snapshot_freshness") or {}
+        if sf.get("notice"):
+            lines.append(f"  Note: {sf['notice']}")
+        if d.get("version_mismatch_warning"):
+            lines.append(f"  WARNING: {d['version_mismatch_warning']}")
+        lines.extend([
             "",
             f"  {'#':<3s} {'Bot':<28s} {'Est. Elo':>10s}  {'95% CI':<13s}  {'Overall W–L':<11s}  {'Win%':>6s}",
             "  " + "-" * 78,
-        ]
+        ])
         for idx, bid in enumerate(ordered, start=1):
             b = bots[bid]
             elo_s = f"~{float(b['elo']):.0f}" if b.get("elo") is not None else "—"
@@ -532,6 +546,8 @@ class MultiEvalResult:
         if int(nc.get("count", 0)) > 0:
             lines.append("")
             lines.extend(_format_no_contest_cli_warning(nc))
+        if sf and not sf.get("pinned") and d.get("snapshot_id"):
+            lines.append(f"  Tip: Pin this snapshot across training checkpoints with: --snapshot {d['snapshot_id']}")
         return "\n".join(lines)
 
 
@@ -1104,6 +1120,7 @@ class Evaluator:
         if self.n_games % 2 == 1:
             self.n_games += 1  # paired games require an even count
 
+        self.snapshot_requested = str(snapshot)
         self.resolved = REF.resolve_snapshot(
             snapshot=snapshot,
             tables=self.tables,
@@ -1112,6 +1129,10 @@ class Evaluator:
             cache_dir=self.cache_dir,
         )
         self.snapshot = self.resolved.data
+        self.snapshot_freshness = REF.snapshot_freshness_notice(
+            self.resolved,
+            requested=self.snapshot_requested,
+        )
 
         # Build deck pool from snapshot
         self.pool: dict[str, dict[str, Any]] = {}
@@ -1491,6 +1512,9 @@ class Evaluator:
             "needs_oracle": uses_lookahead,
             "snapshot_id": self.resolved.snapshot_id,
             "snapshot_source": self.resolved.source,
+            "snapshot_requested": self.snapshot_requested,
+            "snapshot_pinned": bool(self.snapshot_freshness["pinned"]),
+            "snapshot_freshness": dict(self.snapshot_freshness),
             "game_data": self.resolved.game_data,
             "card_level": self.card_level,
             "tower_level": self.card_level,
@@ -1704,6 +1728,11 @@ class Evaluator:
             "opponent_deck": self.opponent_deck.to_crforge_json() if self.opponent_deck is not None else None,
             "snapshot_id": self.resolved.snapshot_id,
             "snapshot_source": self.resolved.source,
+            "snapshot_requested": self.snapshot_requested,
+            "snapshot_pinned": bool(self.snapshot_freshness["pinned"]),
+            "snapshot_freshness": dict(self.snapshot_freshness),
+            "frozen_notice": self.resolved.frozen_notice,
+            "version_mismatch_warning": self.resolved.version_mismatch_warning,
             "game_data": self.resolved.game_data,
             "card_level": self.card_level,
             "tower_level": self.card_level,

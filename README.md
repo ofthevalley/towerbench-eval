@@ -124,13 +124,17 @@ Evaluate live checkpoints directly inside training loops with a cached `Evaluato
 ```python
 import towerbench as tb
 
-evaluator = tb.Evaluator(budget="fast", seed=42, snapshot="auto")
+# Pin a specific snapshot_id during a training run so the deck pool & Elo anchors
+# never shift mid-training (re-run with snapshot="auto" on your final checkpoint):
+evaluator = tb.Evaluator(budget="fast", seed=42, snapshot="17.456.261213-20261231")
 
 for step in training_loop():
     if step % eval_every == 0:
         res = evaluator.evaluate(my_live_policy)
         wandb.log(res.metrics(), step=step)
 ```
+
+> **Tip (Pinning during training):** All daily snapshots are permanently archived (`towerbench snapshots`). Use `--snapshot <snapshot_id>` (printed at the bottom of every `auto` run) across checkpoints of the same training run so your validation curve stays strictly comparable, then run `--snapshot auto` at the end to measure on the latest meta. If a live snapshot is lagging (`≥ 3` days old), offline-cached, or an old pin (`≥ 14` days), `towerbench eval` automatically displays a subtle freshness notice in both CLI output and PDF reports.
 
 For paired checkpoint comparisons (`compare()`, `head_to_head()`), `--json` pipelines, `--deck` formats, custom opponents, and `tb.VocabRemap`, see [`docs/guide.md`](https://github.com/ofthevalley/towerbench-eval/blob/main/docs/guide.md).
 
