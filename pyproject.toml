@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "towerbench"
-version = "0.4.0"
+version = "0.4.1"
 description = "Local self-evaluation toolkit for Clash Royale AI training: diagnostics, benchmarks, calibrated Elo estimates, and visual analytics."
 readme = "README.md"
 license = "MIT"
@@ -32,7 +32,7 @@ classifiers = [
 ]
 dependencies = [
     "numpy>=1.26",
-    "onnxruntime>=1.17",
+    "onnxruntime>=1.18",
     "matplotlib>=3.8",
 ]
 

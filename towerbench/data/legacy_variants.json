@@ -1,0 +1,29 @@
+{
+  "17.456.261213-20261231": {
+    "golem": [
+      {
+        "cards": [
+          "AngryBarbarians",
+          "Zap",
+          "MiniPekka",
+          "Bomber",
+          "Fireball",
+          "Golem",
+          "DarkWitch",
+          "Phoenix"
+        ],
+        "forms": [
+          "evo",
+          "evo",
+          "hero",
+          "normal",
+          "normal",
+          "normal",
+          "normal",
+          "normal"
+        ],
+        "tower": "King_PrincessTowers"
+      }
+    ]
+  }
+}

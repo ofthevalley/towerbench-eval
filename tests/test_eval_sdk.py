@@ -372,7 +372,8 @@ def test_sdk_cli_decks_snapshots_and_compare(tmp_path, capsys):
 
     assert sdk_cli.main(["decks", "--offline", "--json", "-"]) == 0
     decks = json.loads(capsys.readouterr().out)
-    assert len(decks) == 20
+    bundled = json.loads(FALLBACK_SNAP.read_text(encoding="utf-8"))
+    assert [d["slug"] for d in decks] == [d["slug"] for d in bundled["decks"]]
 
     base_p = tmp_path / "base.json"
     cand_p = tmp_path / "cand.json"

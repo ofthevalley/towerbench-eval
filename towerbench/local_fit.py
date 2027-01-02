@@ -1,6 +1,6 @@
-"""Fixed-reference 3-table Bradley-Terry calibration and paired A/B comparison math.
+"""Snapshot-selected independent BT or legacy 3-table Bradley-Terry calibration and paired A/B comparison math.
 
-Matches the exact three-table Bradley-Terry model of TowerBench (see technical report at
+Legacy snapshots use the three-table Bradley-Terry model of TowerBench (see technical report at
 https://ofthevalley.cc/blog/towerbench-eval/)::
 
     logit P[(i, d) beats (j, e)] = theta(i, d) - theta(j, e) + c(d, e) + v(i, e) - v(j, d)
@@ -42,6 +42,37 @@ def is_no_contest_record(rec: dict[str, Any], *, open_tick: int = NO_CONTEST_OPE
     return (not valid) or (min(valid) > int(open_tick))
 
 
+def _completed(rec):
+    """Read runner records and historical bots/winner records with identical filtering."""
+    if rec.get("fault") is not None or rec.get("truncated"):
+        return None
+    seats = rec.get("seats") or rec.get("bots")
+    decks = rec.get("decks")
+    for pair in (seats, decks):
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2 or not all(pair):
+            return None
+    if "score_seat0" in rec:
+        score = rec["score_seat0"]
+    elif "winner" in rec and rec["winner"] in (0, 1, None):
+        score = {0: 1., 1: 0., None: .5}[rec["winner"]]
+    else:
+        return None
+    try:
+        score = float(score)
+    except (TypeError, ValueError):
+        return None
+    if not 0 <= score <= 1:
+        return None
+    return seats, decks, float(score)
+
+
+def _independent(snapshot):
+    method = (snapshot.get("calibration") or {}).get("method")
+    if method not in (None, "legacy_field_wr", "calibrated_elo_v1", "independent_bt_v1"):
+        raise ValueError(f"Unsupported calibration method {method!r}")
+    return method == "independent_bt_v1"
+
+
 def summarize_no_contest(
     records: list[dict[str, Any]],
     candidate_id: str | None = None,
@@ -54,11 +85,10 @@ def summarize_no_contest(
     total_completed = 0
     by_opp: dict[str, int] = {}
     for rec in records:
-        if rec.get("fault") is not None or rec.get("truncated"):
+        game = _completed(rec)
+        if game is None:
             continue
-        seats = rec.get("seats") or rec.get("bots")
-        if not isinstance(seats, (list, tuple)) or len(seats) != 2:
-            continue
+        seats, _, _ = game
         if candidate_id is not None:
             if seats[0] == candidate_id:
                 opp = str(seats[1])
@@ -150,16 +180,13 @@ def _extract_cand_games(
     """Normalize clean completed games from the candidate's perspective."""
     out: list[dict[str, Any]] = []
     for rec in records:
-        if rec.get("fault") is not None or rec.get("truncated"):
+        game = _completed(rec)
+        if game is None:
             continue
+        seats, decks, score0 = game
         no_contest = is_no_contest_record(rec, open_tick=open_tick)
         if no_contest and not include_no_contest:
             continue
-        score0 = rec.get("score_seat0")
-        if score0 is None:
-            continue
-        seats = rec["seats"]
-        decks = rec["decks"]
         if seats[0] == candidate_id:
             seat = 0
             opp_id = seats[1]
@@ -449,6 +476,10 @@ def fit_generalist_local(
     tau = float(policy.get("tau", 0.45)) if tau is None else float(tau)
     sv = float(policy.get("sv", 0.3)) if sv is None else float(sv)
     open_tick = int(policy.get("no_contest_open_tick", NO_CONTEST_OPEN_TICK))
+    if _independent(snapshot):
+        from .independent_bt import fit
+        return fit(records, [candidate_id], snapshot, "generalist", sa, iters, include_no_contest, open_tick,
+                   None)
     nc_summary = summarize_no_contest(records, candidate_id, include_no_contest=include_no_contest, open_tick=open_tick)
     games = _extract_cand_games(records, candidate_id, include_no_contest=include_no_contest, open_tick=open_tick)
     post = snapshot["posterior"]
@@ -716,13 +747,20 @@ def fit_specialist_local(
     snapshot: dict[str, Any],
     *,
     matched_pool_slug: str | None = None,
-    sa: float = 3.0,
+    sa: float | None = None,
     iters: int = 40,
     include_no_contest: bool = False,
 ) -> dict[str, Any]:
     """Fixed-reference Specialist calibration for a candidate locked to a single deck."""
-    nc_summary = summarize_no_contest(records, candidate_id, include_no_contest=include_no_contest)
-    games = _extract_cand_games(records, candidate_id, include_no_contest=include_no_contest)
+    policy = _snapshot_fit_policy(snapshot)
+    sa = float(policy.get("sa", 3.0)) if sa is None else float(sa)
+    open_tick = int(policy.get("no_contest_open_tick", NO_CONTEST_OPEN_TICK))
+    if _independent(snapshot):
+        from .independent_bt import fit
+        return fit(records, [candidate_id], snapshot, "specialist", sa, iters, include_no_contest, open_tick,
+                   matched_pool_slug)
+    nc_summary = summarize_no_contest(records, candidate_id, include_no_contest=include_no_contest, open_tick=open_tick)
+    games = _extract_cand_games(records, candidate_id, include_no_contest=include_no_contest, open_tick=open_tick)
     post = snapshot["posterior"]
     deck_order: list[str] = list(post["deck_order"])
     D = len(deck_order)
@@ -787,14 +825,20 @@ def fit_specialist_local(
     if offsets:
         off_arr = np.asarray(offsets, dtype=float)
         y_arr = np.asarray(ys, dtype=float)
+        # The penalized score is strictly decreasing. Keep Newton inside its
+        # analytic bracket even for separated games or extreme reference logits.
+        lo, hi = (y_arr.sum() - len(ys)) / prec, y_arr.sum() / prec
         for _ in range(iters):
             p = _sig(eta + off_arr)
-            g_val = float(np.sum(y_arr - p)) - prec * eta
-            h_val = float(np.sum(p * (1.0 - p))) + prec
-            step = g_val / h_val
-            eta += step
-            if abs(step) < 1e-9:
+            score = float(np.sum(y_arr - p)) - prec * eta
+            if abs(score) < 1e-10:
                 break
+            if score > 0:
+                lo = eta
+            else:
+                hi = eta
+            nxt = eta + score / (float(np.sum(p * (1.0 - p))) + prec)
+            eta = nxt if lo < nxt < hi else (lo + hi) / 2
         p = _sig(eta + off_arr)
         var_eta = 1.0 / (float(np.sum(p * (1.0 - p))) + prec)
     else:
@@ -1010,7 +1054,7 @@ def fit_multi_local(
     local_bot_ids: list[str],
     snapshot: dict[str, Any],
     *,
-    sa: float = 3.0,
+    sa: float | None = None,
     iters: int = 40,
     include_no_contest: bool = False,
 ) -> dict[str, Any]:
@@ -1023,6 +1067,13 @@ def fit_multi_local(
 
     Returns per-bot Elo/CI estimates and a symmetric pairwise ``h2h`` dictionary across all bots.
     """
+    policy = _snapshot_fit_policy(snapshot)
+    sa = float(policy.get("sa", 3.0)) if sa is None else float(sa)
+    open_tick = int(policy.get("no_contest_open_tick", NO_CONTEST_OPEN_TICK))
+    if _independent(snapshot):
+        from .independent_bt import fit
+        return fit(records, local_bot_ids, snapshot, "multi", sa, iters, include_no_contest, open_tick,
+                   None)
     post = snapshot["posterior"]
     deck_order: list[str] = list(post["deck_order"])
     D = len(deck_order)
@@ -1079,23 +1130,13 @@ def fit_multi_local(
         elif y_a == 0.0:
             cell["losses"] += 1
 
-    nc_summary = summarize_no_contest(records, None, include_no_contest=include_no_contest)
+    nc_summary = summarize_no_contest(records, None, include_no_contest=include_no_contest, open_tick=open_tick)
     clean_games = 0
     for rec in records:
-        if rec.get("fault"):
+        game = _completed(rec)
+        if game is None or (not include_no_contest and is_no_contest_record(rec, open_tick=open_tick)):
             continue
-        if not include_no_contest and is_no_contest_record(rec):
-            continue
-        bots = rec.get("bots") or []
-        decks = rec.get("decks") or []
-        if len(bots) != 2 or len(decks) != 2:
-            continue
-        winner = rec.get("winner")
-        if winner not in (0, 1, None):
-            continue
-        b0, b1 = str(bots[0]), str(bots[1])
-        d0, d1 = str(decks[0]), str(decks[1])
-        y0 = 1.0 if winner == 0 else (0.0 if winner == 1 else 0.5)
+        (b0, b1), (d0, d1), y0 = game
         y1 = 1.0 - y0
         clean_games += 1
 
@@ -1289,6 +1330,11 @@ def ref_pairwise_winrates(
     ref_theta = post.get("ref_theta") or {}
     ref_v = post.get("ref_v") or {}
     deck_order: list[str] = list(post.get("deck_order") or ())
+    if _independent(snapshot):
+        w = _resolve_meta_weights(snapshot, deck_order)
+        refs = {r: np.asarray(ref_theta[r], float) for r in ref_ids if r in ref_theta}
+        return {a: {b: round(float(w @ _sig(x[:, None] - y) @ w), 4)
+                    for b, y in refs.items() if b != a} for a, x in refs.items()}
     if not deck_order or "shared_m" not in post:
         return {}
     w_map = {str(d["slug"]): float(d["weight"]) for d in snapshot.get("decks", [])}

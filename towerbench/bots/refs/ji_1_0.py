@@ -132,7 +132,7 @@ class JI10Bot(Bot):
         if want_cuda and "CUDAExecutionProvider" in avail:
             dev_env = os.environ.get("TOWERBENCH_TORCH_DEVICE", "")
             dev_id = int(dev_env.split(":")[1]) if ":" in dev_env else 0
-            providers = [("CUDAExecutionProvider", {"device_id": dev_id}), "CPUExecutionProvider"]
+            providers = [("CUDAExecutionProvider", {"use_tf32": 0, "device_id": dev_id}), "CPUExecutionProvider"]
         try:
             self.sess = ort.InferenceSession(str(self.model_path), sess_options=opts, providers=providers)
         except Exception:

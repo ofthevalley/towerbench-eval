@@ -180,7 +180,7 @@ def pdf_filename_for(summary: dict[str, Any]) -> str:
     snap_id = str(summary.get("snapshot_id") or "")
     m_dt = re.search(r"20\d{2}(\d{4})$", snap_id)
     mmdd = m_dt.group(1) if m_dt else datetime.now(timezone.utc).strftime("%m%d")
-    total_g = int(summary.get("total_clean_games") or summary.get("games_scheduled") or 0)
+    total_g = int(summary.get("total_clean_games", summary.get("games_scheduled")) or 0)
     g_part = f"_{total_g}g" if total_g > 0 else ""
     if summary.get("kind") == "multi_bot":
         n_bots = len(summary.get("local_bots") or summary.get("bots") or [])
@@ -327,7 +327,7 @@ def _render_bot_h2h_matrix_card(
             elif (ref_h2h_pct.get(r_id) or {}).get(c_id) is not None:
                 has_snap_cells = True
                 raw_v = float(ref_h2h_pct[r_id][c_id])
-                est_p = round(raw_v * 100.0) if raw_v <= 1.0 else round(raw_v)
+                est_p = round(raw_v * 100.0) if 0 < raw_v < 1.0 else round(raw_v)
                 bg, fg = _heat_style(float(est_p))
                 tip = f"{r_disp} vs {c_disp}: {est_p:.0f}% (official TowerBench snapshot)"
                 tds.append(
@@ -669,7 +669,10 @@ def build_report_html(summary: dict[str, Any], out_dir: str | Path) -> str:
     card_level = int(summary.get("card_level") or 11)
     mode = str(summary.get("mode", "generalist")).capitalize()
     mode_detail = str(summary.get("mode_detail", ""))
-    total_games = int(summary.get("total_clean_games") or len(games) or 0)
+    if mode == "Generalist" and "tested_decks" in summary and summary.get("deck_weights"):
+        coverage = f"{summary['tested_decks']}/{len(summary['deck_weights'])} ({summary['meta_coverage']:.1%})"
+        mode_detail = f"{mode_detail} {coverage}".strip()
+    total_games = int(summary.get("total_clean_games", len(games)) or 0)
     seed = summary.get("seed")
     elo_val = summary.get("elo")
     elo_ci = summary.get("elo_ci95")
@@ -2381,7 +2384,7 @@ def build_multibot_report_html(summary: dict[str, Any], out_dir: str | Path) -> 
     card_level = int(summary.get("card_level") or 11)
     mode = str(summary.get("mode", "generalist")).capitalize()
     mode_detail = str(summary.get("mode_detail", ""))
-    total_games = int(summary.get("total_clean_games") or summary.get("games_scheduled") or 0)
+    total_games = int(summary.get("total_clean_games", summary.get("games_scheduled")) or 0)
     seed = summary.get("seed")
     calibrated = bool(summary.get("calibrated"))
     round_robin = bool(summary.get("round_robin"))

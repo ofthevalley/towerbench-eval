@@ -215,7 +215,7 @@ class CRYPtoniteV05Bot(Bot):
         if want_cuda and "CUDAExecutionProvider" in avail:
             dev_env = os.environ.get("TOWERBENCH_TORCH_DEVICE", "")
             dev_id = int(dev_env.split(":")[1]) if ":" in dev_env else 0
-            cuda_opts = {"device_id": dev_id, "cudnn_conv_algo_search": "HEURISTIC"}
+            cuda_opts = {"use_tf32": 0, "device_id": dev_id, "cudnn_conv_algo_search": "HEURISTIC"}
             try:
                 self.sess = ort.InferenceSession(
                     str(self.model_path),
@@ -227,6 +227,11 @@ class CRYPtoniteV05Bot(Bot):
         else:
             self.sess = ort.InferenceSession(str(self.model_path), sess_options=so, providers=["CPUExecutionProvider"])
         self.provider = self.sess.get_providers()[0]
+        if self.provider == "CUDAExecutionProvider":
+            options = self.sess.get_provider_options().get(self.provider, {})
+            if str(options.get("use_tf32")).lower() not in ("0", "false"):
+                self.sess = None
+                raise RuntimeError("CRYPtonite CUDA precision could not be verified")
         meta = self.sess.get_modelmeta().custom_metadata_map
         self.model_level = int(meta.get("crforge.level") or 16)
         self.memory_ints = int(meta.get("model.memory_ints") or _MEMORY_INTS)
@@ -278,6 +283,7 @@ class CRYPtoniteV05Bot(Bot):
             "kind": f"onnx-recurrent-policy {self.ref_id}",
             "model_sha256": self.model_sha256,
             "provider": self.provider,
+            "use_tf32": False if self.provider == "CUDAExecutionProvider" else None,
             "temperature": self.temperature,
             "model_level": self.model_level,
             "scale_level": self.scale_level,

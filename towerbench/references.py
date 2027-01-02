@@ -561,6 +561,8 @@ def _finalize_resolution(
     tables: str | Path | None = None,
 ) -> ResolvedSnapshot:
     check_schema_compat(data, label=f"Snapshot {data.get('snapshot_id') or '<unknown>'}")
+    from .local_fit import _independent
+    _independent(data)
     snap_ver = str(data.get("game_data", ""))
     sid = data.get("snapshot_id")
     mismatch_reasons: list[str] = []

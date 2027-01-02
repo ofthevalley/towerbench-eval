@@ -966,6 +966,9 @@ class _LevelAdaptedBot(Bot):
 
 def _snapshot_ref_h2h_pct(snapshot: dict[str, Any], opponent_ids: list[str]) -> dict[str, dict[str, int]]:
     """Extract exact integer-rounded ref-vs-ref win-rate % from ``snapshot['ref_h2h_pct']``."""
+    if LF._independent(snapshot):
+        return {a: {b: round(100 * p) for b, p in row.items()}
+                for a, row in LF.ref_pairwise_winrates(snapshot, opponent_ids).items()}
     raw = snapshot.get("ref_h2h_pct")
     if not isinstance(raw, dict):
         return {}
@@ -977,7 +980,7 @@ def _snapshot_ref_h2h_pct(snapshot: dict[str, Any], opponent_ids: list[str]) -> 
         for b, val in row.items():
             if b in wanted and b != a and val is not None:
                 v = float(val)
-                pct = int(round(v * 100.0)) if v <= 1.0 else int(round(v))
+                pct = int(round(v * 100.0)) if 0 < v < 1.0 else int(round(v))
                 out.setdefault(str(a), {})[str(b)] = max(0, min(100, pct))
     return out
 
@@ -1068,6 +1071,24 @@ def _resolve_cand_deck_pool(
     return f"rep{len(subset)}", subset, lbl
 
 
+def _specialist_slug(deck: Deck, canonical: dict, snapshot: dict, tables) -> str | None:
+    key = deck.canonical_key()
+    if key in canonical:
+        return canonical[key]
+    variants = snapshot.get("registered_variants")
+    if variants is None:
+        # Published archives are immutable. Only backfill explicitly verified snapshots.
+        path = Path(__file__).with_name("data") / "legacy_variants.json"
+        variants = json.loads(path.read_text(encoding="utf-8")).get(snapshot.get("snapshot_id"), {})
+    active = set(canonical.values())
+    matches = {
+        slug for slug, lists in variants.items() if slug in active
+        for variant in lists
+        if Deck.from_dict({"crforge": variant}, tables=tables).canonical_key() == key
+    }
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
 class Evaluator:
     """Reusable local evaluator caching reference opponents, decks, and a fixed seed schedule."""
 
@@ -1154,7 +1175,9 @@ class Evaluator:
         self.matched_pool_slug: str | None = None
         if deck is not None:
             self.user_deck = Deck.parse(deck, tables=self.tables, pool_decks=self.resolved.decks)
-            self.matched_pool_slug = self._deck_canon_to_slug.get(self.user_deck.canonical_key())
+            self.matched_pool_slug = _specialist_slug(
+                self.user_deck, self._deck_canon_to_slug, self.snapshot, self.tables
+            )
             self.pool["__user_deck__"] = self.user_deck.to_pool_entry("__user_deck__")
             self.deck_pool_resolved = "specialist"
             self.cand_deck_subset = ["__user_deck__"]
@@ -1462,6 +1485,9 @@ class Evaluator:
             fit["elo"] = None
             fit["elo_se"] = None
             fit["elo_ci95"] = None
+            for row in fit.get("per_deck", {}).values():
+                if "elo" in row:
+                    row.update(elo=None, elo_se=None, elo_ci95=None)
 
         ref_elos = {
             r["id"]: {
@@ -1474,14 +1500,14 @@ class Evaluator:
             if r["id"] in self.opponent_ids
         }
         # Estimate anchored Elo ± CI for any custom/local opponents played alongside official refs
-        if self.custom_opponent_ids and not self.resolved.version_mismatch_warning:
+        if self.custom_opponent_ids and not self.resolved.version_mismatch_warning and self.opponent_deck is None:
             mfit = LF.fit_multi_local(
                 records, ["__cand__", *sorted(self.custom_opponent_ids)], self.snapshot,
                 include_no_contest=self.include_no_contest,
             )
             for cid in sorted(self.custom_opponent_ids):
                 cb = (mfit.get("bots") or {}).get(cid)
-                if cb and cb.get("elo") is not None:
+                if cb and cb.get("anchored") and cb.get("elo") is not None:
                     ref_elos[cid] = {
                         "elo": cb["elo"],
                         "elo_se": cb.get("elo_se"),
@@ -1493,7 +1519,10 @@ class Evaluator:
 
         deck_weights_map = {slug: round(float(p), 5) for slug, p in zip(self.deck_slugs, self.deck_probs)}
         ref_h2h_pct = _snapshot_ref_h2h_pct(self.snapshot, self.opponent_ids)
-        compact_outcomes = LF._extract_cand_games(records, "__cand__", include_no_contest=self.include_no_contest)
+        compact_outcomes = LF._extract_cand_games(
+            records, "__cand__", include_no_contest=self.include_no_contest,
+            open_tick=int(LF._snapshot_fit_policy(self.snapshot).get("no_contest_open_tick", LF.NO_CONTEST_OPEN_TICK)),
+        )
         play_style = _compute_play_style(records, "__cand__", include_no_contest=self.include_no_contest)
         cand_meta = (run_out.get("bots") or {}).get("__cand__") or {}
         uses_lookahead = bool(cand_meta.get("needs_oracle", False))
@@ -1690,6 +1719,13 @@ class Evaluator:
 
         all_local = list(dict.fromkeys([*local_ids, *sorted(self.custom_opponent_ids)]))
         mfit = LF.fit_multi_local(records, all_local, self.snapshot, include_no_contest=self.include_no_contest)
+
+        if self.resolved.version_mismatch_warning or self.opponent_deck is not None:
+            mfit["calibrated"] = False
+            for bot in mfit["bots"].values():
+                bot.update(anchored=False, elo=None, elo_se=None, elo_ci95=None)
+                for row in bot.get("per_deck", {}).values():
+                    row.update(elo=None, elo_se=None, elo_ci95=None)
 
         ref_elos = {
             r["id"]: {
